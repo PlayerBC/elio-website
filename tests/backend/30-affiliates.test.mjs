@@ -56,7 +56,7 @@ export default async function({db,check,state}){
  await check('self-purchases retain the customer discount but never earn affiliate commission or expose customer details',async()=>{
   const self=await complete(await approve(await place(ids.stranger)));assert.equal(self.discount_cents,5000);
   const r=await mine();assert.equal(r.stats.earned_cents,28500);assert.equal(r.orders.find(o=>o.order_id===self.id).status,'self_purchase');
-  const text=JSON.stringify(r);for(const secret of ['buyer','recipient','phone','access_token','proof_path','customer@example.test'])assert(!text.includes(secret),secret);
+  const text=JSON.stringify(r);for(const secret of ['buyer','recipient','phone','access_token','proof_path',self.buyer.email])assert(!text.includes(secret),secret);
   await assert.rejects(mine(ids.customer,{id:affiliate.id,affiliate_id:affiliate.id}),/not.*assigned/i);
   await assert.rejects(owner('save',{id:randomUUID(),revision:0,email:'stranger@example.test',name:'Duplicate',commission_bps:500}),/already an affiliate/);
  })();

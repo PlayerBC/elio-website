@@ -34,12 +34,21 @@ export async function makeHarness(db) {
   const scalar = async (sql, args = []) => Object.values((await db.query(sql, args)).rows[0])[0];
   const day = async (offset = 30) => scalar("select ((clock_timestamp() at time zone 'Asia/Manila')::date + $1::int)::text", [offset]);
   const item = (product, quantity = 1, selections = {}) => ({ product_id: product.id, quantity, selections });
-  const checkout = (product, date, changes = {}) => ({
-    items: [item(product)], fulfillment_date: date, method: 'pickup',
-    buyer: { name: 'QA Customer', email: 'customer@example.test', phone: '09171234567', social_platform: 'instagram', social_username: 'qa_customer' },
-    recipient: { name: 'QA Recipient', phone: '09177654321' },
-    instructions: 'Test fixture only', idempotency_key: randomUUID(), ...changes,
-  });
+  let buyerSequence = 0;
+  const checkout = (product, date, changes = {}) => {
+    // Independent checkouts model different shoppers. Retry tests reuse the same payload.
+    buyerSequence += 1;
+    const buyer = {
+      name: 'QA Customer', email: `buyer-${buyerSequence}@example.test`,
+      phone: '09' + String(buyerSequence).padStart(9, '0'),
+      social_platform: 'instagram', social_username: 'qa_customer',
+    };
+    return {
+      items: [item(product)], fulfillment_date: date, method: 'pickup', buyer,
+      recipient: { name: 'QA Recipient', phone: '09177654321' },
+      instructions: 'Test fixture only', idempotency_key: randomUUID(), ...changes,
+    };
+  };
   // Existing checkout contracts explicitly prepare a published, unlimited fixture
   // for both bookable months. Menu tests create drafts through the raw API instead.
   const plan = async (p, months) => {

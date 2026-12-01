@@ -19,7 +19,7 @@ export default async function({db,check,state}) {
   assert.equal((await row()).event_id,unpaid.event_id);
   assert.equal((await row()).desired.payment_status,'paid');
   const data=await h.api('calendar_list',{from:date,to:date},h.ids.staff),entry=data.orders.find(o=>o.id===order.id);
-  assert.equal(entry.reference,order.reference);assert.equal(entry.buyer.phone,'09171234567');
+  assert.equal(entry.reference,order.reference);assert.equal(entry.buyer.phone,order.buyer.phone);
   assert.equal(entry.total_cents,order.total_cents);
   assert.deepEqual(entry.items[0].flavor_contents,order.items[0].flavor_contents||[]);
   assert.deepEqual(entry.items[0].selection_labels,order.items[0].selection_labels||[]);

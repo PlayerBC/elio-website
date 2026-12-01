@@ -61,9 +61,10 @@ try {
     return ['pos_create_order',{...payload,expected_quote:await api('pos_quote',payload,ids.staff),idempotency_key:randomUUID()},ids.staff];
   }
   async function invoke(client,[action,payload,user]){
-    const claims={sub:user,role:'authenticated',...(user===ids.owner?{aal:'aal2',session_id:h.ownerSession}:{})};
-    await client.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claim.role','authenticated',false),set_config('request.jwt.claims',$2,false)",[user,JSON.stringify(claims)]);
-    await client.query('set role authenticated');
+    const role=user?'authenticated':'anon';
+    const claims={sub:user,role,...(user===ids.owner?{aal:'aal2',session_id:h.ownerSession}:{})};
+    await client.query("select set_config('request.jwt.claim.sub',$1,false),set_config('request.jwt.claim.role',$2,false),set_config('request.jwt.claims',$3,false)",[user||'',role,JSON.stringify(claims)]);
+    await client.query(user?'set role authenticated':'set role anon');
     try {return (await client.query('select public.shop_api($1,$2::jsonb,null) as result',[action,JSON.stringify(payload)])).rows[0].result;}
     finally {await client.query('reset role');}
   }
@@ -139,6 +140,32 @@ try {
   assert.match(competingFlavorEdits.result.error?.message||'',/flavor quantity changed/i);
   assert.equal(await h.remaining(flavor,day),2);
   console.log('PASS concurrent flavor edits retain the first capacity and the existing reservation');
+
+  const guestDay=next.slice(0,7)+'-25';
+  await api(...monthly(null,0));
+  await h.inventory(flavor,guestDay,30);
+  const buyer=h.checkout(product,guestDay).buyer;
+  const guest=()=>['create_order',h.checkout(product,guestDay,{buyer}),null];
+  await api(...guest());await api(...guest());
+  const third=guest(),fourth=guest();
+  const rolledBack=await collide(guest(),third,true);
+  assert.ifError(rolledBack.result.error);
+  assert.equal(await h.remaining(flavor,guestDay),21);
+  const atLimit=await collide(third,fourth);
+  assert.equal(atLimit.original.id,rolledBack.result.value.id);
+  assert.equal(atLimit.result.error?.code,'PGRST');
+  assert.equal(JSON.parse(atLimit.result.error.detail).status,429);
+  assert.equal(await h.remaining(flavor,guestDay),21);
+  console.log('PASS overlapping guest rollback and replay preserve the three-order limit and stock');
+
+  const otherBuyer=h.checkout(product,guestDay).buyer;
+  const otherGuest=()=>['create_order',h.checkout(product,guestDay,{buyer:otherBuyer}),null];
+  await api(...otherGuest());await api(...otherGuest());
+  const race=await collide(otherGuest(),otherGuest());
+  assert.equal(JSON.parse(race.result.error.detail).status,429);
+  assert.equal(await h.remaining(flavor,guestDay),12);
+  assert.equal(Number(await h.scalar('select elio.booked_boxes($1::date)',[guestDay])),6);
+  console.log('PASS simultaneous guest orders for the final allowance create exactly one reservation');
 } finally {
   for(const c of clients)await c.end().catch(()=>{});
   if(started)await run(bin('pg_ctl'),['-D',data,'-w','-m','fast','stop'],opts);

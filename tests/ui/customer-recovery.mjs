@@ -33,6 +33,7 @@ async function make({width=Number(process.env.AUDIT_WIDTH||390),capacity=30,sess
   if(action==='create_order'){
    data.creates=(data.creates||0)+1;
    if(data.savedOrder)return {data:data.savedOrder,error:null};
+   if(data.checkoutError)return {data:null,error:data.checkoutError};
    const total=data.priceChanged?11000:10000;
    if(payload.expected_quote.total_cents!==total)return {data:null,error:{message:'Prices or availability changed since review. Review your order again.',code:'P0001'}};
    data.savedOrder={...structuredClone(data.order),total_cents:total,subtotal_cents:total,paid_amount_cents:total,access_token:'fixture-only'};
@@ -87,6 +88,22 @@ try{
   }
   {
    const t=await make({width}),{page,data}=t;await menu(page);await open(page,'fixed');await add(page);await checkout(page);data.loseCreateResponse=true;await page.locator('#place-order').click();await page.getByRole('button',{name:'Try again',exact:true}).waitFor();data.priceChanged=true;await page.locator('#place-order').click();await page.getByRole('heading',{name:'ELIO-AUDIT-SAMPLE',exact:true}).waitFor();const attempts=data.calls.filter(c=>c.action==='create_order');assert.equal(attempts.length,2);assert.equal(attempts[0].payload.idempotency_key,attempts[1].payload.idempotency_key);assert.deepEqual(attempts[0].payload.expected_quote,attempts[1].payload.expected_quote);assert.equal(data.calls.filter(c=>c.action==='quote').length,1);assert.equal(data.savedOrder.total_cents,10000);await finish(t,'CF18 lost-response retry preserves original quote and order identity '+width);
+  }
+  {
+   const t=await make({width}),{page,data}=t;
+   await menu(page);await open(page,'fixed');await add(page);await checkout(page);
+   const message='You can place up to 3 guest orders in 10 minutes. Please try again in 4 minutes.';
+   data.checkoutError={code:'PT429',status:429,message};
+   await page.locator('#place-order').click();
+   await page.getByText(message,{exact:true}).waitFor();
+   assert.equal(data.savedOrder,undefined);
+   assert.match(await page.locator('#checkout-dialog').innerText(),/sample@example.test/);
+   data.checkoutError=null;
+   await page.getByRole('button',{name:'Retry submission',exact:true}).click();
+   await page.getByRole('heading',{name:'ELIO-AUDIT-SAMPLE',exact:true}).waitFor();
+   const attempts=data.calls.filter(call=>call.action==='create_order');
+   assert.equal(attempts.length,2);assert.deepEqual(attempts[0].payload,attempts[1].payload);
+   await finish(t,'Guest checkout shows wait time and keeps the same basket and request on retry '+width);
   }
   {
    const t=await make({width}),{page,data}=t;await page.goto(origin+'/order.html#order=sample-order&token=fixture-only');await page.getByRole('heading',{name:'Payment approved',exact:true}).waitFor();data.orderReadError={message:'Connection interrupted',status:503};await page.locator('#refresh-order').click();await page.locator('#order-refresh-status:not([hidden])').waitFor();assert.equal(await page.getByRole('heading',{name:'Payment approved',exact:true}).count(),1);assert.match(await page.locator('#app').innerText(),/Sample kitchen/);assert.match(await page.locator('#order-refresh-status').innerText(),/last loaded details/);assert(await page.locator('#refresh-order').isEnabled());

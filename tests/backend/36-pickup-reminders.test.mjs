@@ -26,7 +26,7 @@ export default async function({db,check,state}){
   assert.equal((await reminders(ready.id)).length,1);await api('send_pickup_reminder',request,ids.staff);assert.equal((await reminders(ready.id)).length,1);
   await assert.rejects(()=>action('send_pickup_reminder',ready),/15 minutes/);
   const row=(await reminders(ready.id))[0],lease=await claim(row),prepared=await h.service('prepare_email',lease),rendered=renderEmail(prepared.payload);
-  assert.equal(prepared.to_email,'customer@example.test');assert.match(prepared.subject,/reminder about your pickup/);assert.match(rendered.text,/waiting for pickup/);assert.match(rendered.html,/A reminder about your pickup/);assert(!rendered.text.includes('scheduled for today'));
+  assert.equal(prepared.to_email,ready.buyer.email);assert.match(prepared.subject,/reminder about your pickup/);assert.match(rendered.text,/waiting for pickup/);assert.match(rendered.html,/A reminder about your pickup/);assert(!rendered.text.includes('scheduled for today'));
   await h.service('email_sent',{...lease,provider_id:'local-test-only'});
   await db.query("update elio.outbox set created_at=now()-interval '16 minutes' where id=$1",[row.id]);
   ready=await action('send_pickup_reminder',ready);assert.equal((await reminders(ready.id)).length,2);assert.equal(ready.pickup_reminder_count,2);

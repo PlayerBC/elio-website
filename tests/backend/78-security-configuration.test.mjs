@@ -34,12 +34,21 @@ export default async function ({db,check,state}) {
       const date=await h.day(5);
       const f=await h.product({kind:'flavor',price_cents:0,lead_days:0});
       const box=await h.product({box_flavors:[f.id,f.id,f.id],lead_days:0});
+      await h.inventory(f,date,8);
       const order=await api('create_order',h.checkout(box,date),ids.customer);
       const details=await api('get_order',{order_id:order.id},null,order.access_token);
       assert.deepEqual(details.payment_options,[payment]);
       assert.equal(details.payment_instructions,'Private payment test');
       const admin=await api('admin_bootstrap',{scope:'core'},ids.owner);
       assert.deepEqual(admin.settings.payment_options,[payment]);
+      const matches=r=>r.product_id===f.id&&r.date===date;
+      const publicStock=(await api('catalog')).inventory;
+      assert.deepEqual(publicStock.find(matches),{product_id:f.id,date,available:true,capacity:5,remaining:5});
+      assert.equal(admin.inventory.find(matches).capacity,8);assert.equal(admin.inventory.find(matches).reserved,3);
+      const today=await h.day(0);
+      assert(publicStock.every(r=>r.date>=today&&!Object.hasOwn(r,'reserved')&&!Object.hasOwn(r,'configured')));
+      await h.inventory(f,date,null);assert.equal((await api('catalog')).inventory.find(matches).capacity,null);
+      await h.inventory(f,date,8,false);assert.equal((await api('catalog')).inventory.find(matches).remaining,0);
     } finally {await db.exec('rollback');}
   })();
 }

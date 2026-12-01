@@ -2,12 +2,17 @@ import { calendarDates } from './date-calendar.js';
 
 export const boxLimitKey = 'daily_box_limit';
 
-export function boxLimitSelection(dates, saved = [], drafts = {}) {
+export const inheritBoxLimit = 'inherit';
+
+export function boxLimitSelection(dates, saved = [], drafts = {}, monthDefault = null) {
   const rows = dates.map(date => saved.find(row => row.date === date));
-  const values = rows.map(row => row?.capacity == null ? '' : String(row.capacity));
+  const capacities = rows.map(row => row?.configured ? row.capacity : monthDefault);
+  const values = capacities.map(capacity => capacity == null ? '' : String(capacity));
   const edited = Object.hasOwn(drafts, boxLimitKey);
   const mixed = !edited && new Set(values).size > 1;
-  const value = edited ? drafts[boxLimitKey] : mixed ? '' : values[0] ?? '';
+  const inherit = edited && drafts[boxLimitKey] === inheritBoxLimit;
+  const value = inherit ? String(monthDefault ?? '') : edited ? drafts[boxLimitKey] : mixed ? '' : values[0] ?? '';
+  const sources = rows.map(row => edited ? (inherit ? 'Monthly default' : 'Date override') : row?.configured ? 'Date override' : 'Monthly default');
   const booked = rows.map(row => Number(row?.reserved || 0));
   const low = Math.min(...booked), high = Math.max(...booked);
   const count = low === high ? String(low) : low + '–' + high;
@@ -16,7 +21,8 @@ export function boxLimitSelection(dates, saved = [], drafts = {}) {
     const bookedText = count + ' already booked' + (rows.length > 1 ? ' per date' : '');
     const left = booked.map(n => Math.max(0, Number(value) - n));
     const min = Math.min(...left), max = Math.max(...left);
-    status = (mixed ? 'Different saved limits' : value === '' ? 'No limit' : (min === max ? min : min + '–' + max) + ' left') + ' · ' + bookedText;
+    const source = new Set(sources).size === 1 ? sources[0] + ' · ' : '';
+    status = source + (mixed ? 'Different saved limits' : value === '' ? 'No limit' : (min === max ? min : min + '–' + max) + ' left') + ' · ' + bookedText;
   }
   return { value, mixed, status };
 }
@@ -24,12 +30,14 @@ export function boxLimitSelection(dates, saved = [], drafts = {}) {
 export function boxLimitChanges(dates, saved = [], drafts = {}, mode = 'replace') {
   if (!Object.hasOwn(drafts, boxLimitKey)) return [];
   const input = String(drafts[boxLimitKey]).trim();
-  if (input !== '' && (!/^\d+$/.test(input) || Number(input) > 1000000)) throw new Error('Enter a whole box limit from 0 to 1,000,000, or select No limit.');
-  const capacity = input === '' ? null : Number(input);
+  const inherit = input === inheritBoxLimit;
+  if (!inherit && input !== '' && (!/^\d+$/.test(input) || Number(input) > 1000000)) throw new Error('Enter a whole box limit from 0 to 1,000,000, or select No limit.');
+  const capacity = inherit || input === '' ? null : Number(input);
   return calendarDates(dates).flatMap(date => {
     const row = saved.find(item => item.date === date);
-    if (row?.configured && (mode === 'fill_unconfigured' || row.capacity === capacity)) return [];
-    return [{ date, capacity, expected: row?.capacity ?? null, configured: row?.configured === true }];
+    if (inherit && !row?.configured) return [];
+    if (row?.configured && (mode === 'fill_unconfigured' || (!inherit && row.capacity === capacity))) return [];
+    return [{ date, capacity, expected: row?.capacity ?? null, configured: row?.configured === true, ...(inherit ? {inherit:true} : {}) }];
   });
 }
 

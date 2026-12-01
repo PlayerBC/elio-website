@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 
-const vars = { SUPABASE_URL:'https://elio.example.test',SUPABASE_SERVICE_ROLE_KEY:'server-test-key',RESEND_API_KEY:'provider-key',EMAIL_FROM:'Elio <hello@example.test>' };
+const vars = { SUPABASE_URL:'https://elio.example.test',SUPABASE_ANON_KEY:'test-public-key',SUPABASE_SERVICE_ROLE_KEY:'server-test-key',RESEND_API_KEY:'provider-key',EMAIL_FROM:'Elio <hello@example.test>' };
 globalThis.Deno = { env:{get:name=>vars[name]} };
 const {handle} = await import('../supabase/functions/newsletter/handler.ts');
-const {deliverNewsletters} = await import('../supabase/functions/email-worker/newsletter-worker.ts');
+const {deliverNewsletters,newsletterPhotoLookup} = await import('../supabase/functions/email-worker/newsletter-worker.ts');
 const {renderNewsletterEmail,newsletterHeaders} = await import('../supabase/functions/_shared/newsletter-emails.ts');
 const originalFetch=globalThis.fetch;
 const secret='a'.repeat(64), unsub='b'.repeat(64);
@@ -12,6 +12,8 @@ const subscriber={email:'reader@example.test'};
 const confirmation={event_type:'newsletter_confirmation',settings,subscriber,confirmation_token:secret,unsubscribe_token:unsub};
 const campaign={id:'campaign-id',revision:1,subject:'The October collection',title:'New flavors <script>',body:'A little something new.\n\nMade to share.',image_url:'https://eliocheesecakes.com/assets/home-editorial-hero.webp',cta_label:'Explore boxes',cta_url:'https://eliocheesecakes.com/order.html'};
 const preview={event_type:'newsletter_campaign',campaign,settings,subscriber:{email:'preview@example.test'},unsubscribe_token:'preview-only',recipient_count:7,revision:1,campaign_id:campaign.id};
+const photoRow=n=>({path:'11111111-1111-4111-8111-111111111111/00000000-0000-4000-8000-'+String(n).padStart(12,'0')+'.webp',alt:'Sample <cheesecake> '+n});
+const published={home_hero:photoRow(1),home_box:photoRow(2),shop_hero:photoRow(3)};
 let calls=[],sends=[],state={},checks=0,prepared=null;
 const queueRow=()=>({id:'queue-id',lease_token:'lease-token',event_key:'confirmation/subscriber-v1',to_email:subscriber.email,subject:'Confirm your Elio subscription',first_attempt_at:new Date().toISOString(),payload:confirmation,provider_payload:prepared});
 globalThis.fetch=async(url,init)=>{
@@ -19,6 +21,7 @@ globalThis.fetch=async(url,init)=>{
   if(address.includes('api.resend.com')){sends.push({body,key:init.headers['Idempotency-Key']});return Response.json(state.providerStatus?{error:'provider rejected'}:{id:'provider-id'},{status:state.providerStatus||200});}
   if(address.endsWith('/auth/v1/user')){calls.push({auth:true});return Response.json(state.badUser?{}:{id:'11111111-1111-4111-8111-111111111111'},{status:state.badUser?401:200});}
   const action=body.p_action;calls.push({action,payload:body.p_payload,authorization:init.headers.Authorization});
+  if(action==='website_photos')return Response.json({photos:published});
   if(action==='account_access')return Response.json({role:'owner',mfa_required:false});
   if(action==='newsletter_preview_campaign')return Response.json(state.forbidden?{error:'not owner'}:preview,{status:state.forbidden?403:200});
   if(action==='voucher_email_preview')return Response.json(state.forbidden?{error:'not owner'}:{event_type:'newsletter_voucher',title:'A little thank-you',subject:'A little thank-you from Elio · your next-order voucher',settings,subscriber:{email:'preview@example.test'},offer:{code:'ELIO-PREVIEW',kind:'fixed',value:5000,min_subtotal_cents:50000,expires_at:'2030-10-30T04:00:00Z'}},{status:state.forbidden?403:200});
@@ -61,6 +64,27 @@ try{
   await check('Branded confirmation and welcome emails contain exact terms and token-only links',async()=>{const email=renderNewsletterEmail(confirmation);assert(email.html.includes('#3d251c'));assert(email.text.includes('Minimum order ₱500'));assert(email.text.includes('Maximum discount ₱100'));assert(email.text.includes('#confirm='+secret));assert(!email.text.includes('Your personal code:'));const welcome=renderNewsletterEmail({...confirmation,event_type:'newsletter_welcome',offer:{code:'AB23CD',value:5,min_subtotal_cents:50000,cap_cents:10000,expires_at:'2026-10-26T00:00:00Z'}});assert(welcome.text.includes('AB23CD'));assert(welcome.text.includes('₱500.00'));assert(welcome.text.includes('₱100.00'));assert(welcome.text.includes('reader@example.test'));assert(welcome.html.includes('unsubscribe='));const headers=newsletterHeaders(confirmation,vars.SUPABASE_URL);assert(headers['List-Unsubscribe'].startsWith('<https://'));assert.equal(headers['List-Unsubscribe-Post'],'List-Unsubscribe=One-Click');});
   await check('Unsafe links and incomplete mailing addresses cannot produce a newsletter',async()=>{assert.throws(()=>renderNewsletterEmail({...preview,campaign:{...campaign,cta_url:'javascript:alert(1)'}}));assert.throws(()=>renderNewsletterEmail({...confirmation,settings:{site_url:settings.site_url}}));});
   await check('Newsletter worker freezes request content before sending and keeps stable idempotency',async()=>{const result=await deliverNewsletters('key');assert.equal(result.accepted,1);assert.equal(sends[0].body.from,'Elio Newsletter <news@eliocheesecakes.com>');assert.notEqual(sends[0].body.from,vars.EMAIL_FROM);assert.equal(sends[0].key,'elio/newsletter/confirmation/subscriber-v1');assert.equal(sends[0].body.headers['List-Unsubscribe-Post'],'List-Unsubscribe=One-Click');assert.equal(calls.filter(c=>c.action==='newsletter_prepare_email').length,2);});
+  await check('All three signup emails use the current published website photos; missing uploads fall back safely and offers still render without photos',async()=>{
+    const config={supabaseUrl:vars.SUPABASE_URL,supabasePublishableKey:vars.SUPABASE_ANON_KEY};
+    let count=0,rows={...published};
+    const fetchPhotos=async()=>{count++;return Response.json({photos:rows});};
+    const lookup=newsletterPhotoLookup(config,fetchPhotos);
+    const offer={code:'ELIO-SAMPLE',value:5,min_subtotal_cents:50000,cap_cents:10000,expires_at:'2030-12-10'};
+    for(const [event_type,slot] of Object.entries({newsletter_confirmation:'home_hero',newsletter_welcome:'home_box',newsletter_welcome_back:'shop_hero'})){
+      const photo=await lookup(event_type),email=renderNewsletterEmail({...confirmation,event_type,offer},photo);
+      assert(photo.url.endsWith('/website-images/'+published[slot].path));
+      assert(email.html.includes(photo.url));assert.match(email.html,/Sample &lt;cheesecake&gt;/);assert(!email.html.includes('home-editorial-hero.webp'));
+    }
+    assert.equal(count,1);
+    const fresh=newsletterPhotoLookup(config,fetchPhotos);rows={home_hero:photoRow(7)};
+    assert((await fresh('newsletter_welcome')).url.endsWith(photoRow(7).path));
+    const unrelated=newsletterPhotoLookup(config,fetchPhotos);assert.equal(await unrelated('newsletter_voucher'),undefined);assert.equal(await unrelated('newsletter_campaign'),undefined);assert.equal(count,2);
+    const unavailable=newsletterPhotoLookup(config,async()=>{throw Error('Temporary outage');});
+    const email=renderNewsletterEmail({...confirmation,event_type:'newsletter_welcome',offer},await unavailable('newsletter_welcome'));
+    assert.match(email.html,/ELIO-SAMPLE/);assert(!email.html.includes('home-editorial-hero.webp'));assert(!email.html.includes('/website-images/'));
+    await deliverNewsletters('key');assert(sends[0].body.html.includes(published.home_hero.path));
+    await deliverNewsletters('key');assert.deepEqual(sends[0],sends[1]);assert.equal(calls.filter(c=>c.action==='website_photos').length,1);
+  });
   await check('Newsletter sender overrides are independent of the order sender',async()=>{vars.NEWSLETTER_EMAIL_FROM='Elio Newsletter <custom@example.test>';try{await deliverNewsletters('key');assert.equal(sends[0].body.from,vars.NEWSLETTER_EMAIL_FROM);assert.notEqual(sends[0].body.from,vars.EMAIL_FROM);}finally{delete vars.NEWSLETTER_EMAIL_FROM;}});
   await check('Retries reuse the original body even after newsletter sender configuration changes',async()=>{state.ackFailure=true;assert.equal((await deliverNewsletters('key')).acknowledgement_pending,1);state.ackFailure=false;vars.NEWSLETTER_EMAIL_FROM='Changed <other@example.test>';try{await deliverNewsletters('key');assert.deepEqual(sends[1],sends[0]);assert.equal(sends[1].body.from,'Elio Newsletter <news@eliocheesecakes.com>');}finally{delete vars.NEWSLETTER_EMAIL_FROM;}});
   await check('Unsubscribing before either preparation check prevents delivery',async()=>{state.skip=true;assert.equal((await deliverNewsletters('key')).skipped,1);assert.equal(sends.length,0);state.skip=false;state.skipSecond=true;state.prepares=0;assert.equal((await deliverNewsletters('key')).skipped,1);assert.equal(sends.length,0);});

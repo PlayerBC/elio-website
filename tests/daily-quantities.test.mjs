@@ -9,11 +9,21 @@ assert.throws(()=>quantitySaveRows([product],rows,dates,{a:'11'},'2026-09-24'),/
 assert.equal(quantitySaveRows([product],rows,dates,{a:'11'},'2026-09-24','fill_unconfigured').length,1);
 assert.equal(quantitySaveRows([product],[],['2026-10-04'],{a:'0'},'2026-09-24')[0].capacity,0);
 const saved=[{date:dates[0],capacity:20,reserved:17,configured:true},{date:dates[1],capacity:null,reserved:2,configured:false}];
-assert.equal(boxLimitSelection([dates[0]],saved).status,'3 left · 17 already booked');
+assert.equal(boxLimitSelection([dates[0]],saved).status,'Date override · 3 left · 17 already booked');
 assert.equal(boxLimitSelection(dates,saved).mixed,true);
 assert.match(boxLimitSelection([dates[0]],saved,{[boxLimitKey]:'0'}).status,/0 left/);
 assert.deepEqual(boxLimitChanges(dates,saved,{a:'20'}),[]);
 assert.deepEqual(boxLimitChanges(dates,saved,{[boxLimitKey]:'0'},'fill_unconfigured').map(r=>r.date),dates.slice(1));
 assert.deepEqual(boxLimitChanges([dates[0]],saved,{[boxLimitKey]:''}),[{date:dates[0],capacity:null,expected:20,configured:true}]);
 assert.throws(()=>boxLimitChanges(dates,saved,{[boxLimitKey]:'2.5'}),/whole box limit/);
-console.log('PASS flavor quantities, shared box limits, mixed dates and removal');
+const unlimited={date:dates[2],capacity:null,reserved:3,configured:true};
+assert.match(boxLimitSelection([dates[1]],saved,{},20).status,/Monthly default · 18 left/);
+assert.equal(boxLimitSelection([dates[2]],[unlimited],{},20).value,'');
+assert.equal(boxLimitSelection([dates[2]],[unlimited],{[boxLimitKey]:'inherit'},20).value,'20');
+assert.equal(boxLimitSelection(dates,[...saved,unlimited],{},20).mixed,true);
+assert.deepEqual(boxLimitChanges(dates,[...saved,unlimited],{[boxLimitKey]:'inherit'}),[
+  {date:dates[0],capacity:null,expected:20,configured:true,inherit:true},
+  {date:dates[2],capacity:null,expected:null,configured:true,inherit:true},
+]);
+assert.deepEqual(boxLimitChanges(dates,[...saved,unlimited],{[boxLimitKey]:'inherit'},'fill_unconfigured'),[]);
+console.log('PASS daily flavor quantities, monthly and individual box limits, mixed selection and inheritance');

@@ -76,8 +76,8 @@ export function calendarDescription(order:any){
   ...(delivery?[...(name(order)!==customer?[`Recipient: ${name(order)}`]:[]),...(phone(order)&&phone(order)!==contact?[`Recipient phone: ${phone(order)}`]:[]),`Delivery address: ${address||'Not provided'}`]:[]),
   '', 'Order details:',...items,'',`Amount: ${amount}`,...(unpaidStatus.has(order.payment_status)?[`Payment: ${unpaidStatus.get(order.payment_status)}`]:[]),...(order.instructions?['',`${delivery?'Delivery instructions':'Order notes'}: ${clean(order.instructions)}`]:[])].join('\n');
 }
-// Google event palette: green for active paid ELIO orders, yellow for unpaid, grey for completed.
-const eventColors = { paid: '10', unpaid: '5', completed: '8' };
+// Google event colors: Banana, Lavender, Graphite.
+const eventColors = { paid: '5', unpaid: '1', completed: '8' };
 export function eventBody(order:any,eventId:string) {
   if(!/^\d{4}-\d{2}-\d{2}$/.test(order?.date)||!['pickup','delivery'].includes(order.method))throw new CalendarError('configuration');
   const start=new Date(`${order.date}T00:00:00Z`);

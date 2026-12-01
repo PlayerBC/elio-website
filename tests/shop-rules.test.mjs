@@ -35,3 +35,21 @@ const monthly=prepareCatalog({flavors:flavors.map(f=>({...f,available_months:['2
 assert.equal(boxStock(monthly[0],'2026-09-27',inventory),0);
 assert.equal(firstAvailableDate([],monthly,settings,inventory,now),'');
 console.log('PASS unsaved quantities and unpublished/out-of-month flavors have no stock');
+
+// Independent demand calculation for two fixed Vanilla/Vanilla/Matcha boxes
+// and custom recipes. Include zero, one, exact fit, surplus and unlimited stock.
+const date='2026-09-27';
+let combinations=0;
+for(const boxes of [0,1,2,3,4,null]) for(const vanilla of [0,1,2,3,6,9,null]) for(const matcha of [0,1,2,3,6,9,null]){
+  const stock=[{product_id:'a',date,capacity:vanilla},{product_id:'b',date,capacity:matcha}];
+  const limits=boxes===null?{}:{daily_box_remaining:{[date]:boxes}};
+  for(const fixed of [0,1,2]) for(const custom of [0,1,2]) for(const a of [0,1,2,3]){
+    const lines=[];
+    if(fixed)lines.push({product_id:'set',quantity:fixed,selections:{}});
+    if(custom)lines.push({product_id:'custom',quantity:custom,selections:{flavors:Object.fromEntries([['a',a],['b',3-a]].filter(([,v])=>v>0))}});
+    const fits=fixed+custom<=(boxes??Infinity)&&2*fixed+a*custom<=(vanilla??Infinity)&&fixed+(3-a)*custom<=(matcha??Infinity);
+    assert.equal(basketStockIssues(lines,products,stock,date,limits).length===0,fits,JSON.stringify({boxes,vanilla,matcha,fixed,custom,a}));
+    combinations++;
+  }
+}
+console.log('PASS '+combinations+' combinations of daily box and flavor stock for fixed and custom baskets');

@@ -14,16 +14,16 @@ function fixture(sequence){const calls=[];let tokens=0;const client=createGoogle
 const owned={etag:'old',extendedProperties:{private:{elio_source:'elio-orders',elio_order_id:order.id}}};
 assert.equal(calendarId('https://calendar.google.com/calendar/embed?src=elio.cheesecakes%40gmail.com'),'elio.cheesecakes@gmail.com');
 assert.throws(()=>calendarId('https://evil.test/'),CalendarError);
-const body=eventBody(order,job.event_id);assert.equal(body.end.date,'2026-10-01');assert.equal(body.colorId,'10');assert.match(body.description,/&lt;Recipient&gt;/);assert.deepEqual(body.attendees,[]);assert.equal(body.visibility,'default');
-assert.equal(eventBody({...order,method:'pickup'},job.event_id).colorId,'10');
+const body=eventBody(order,job.event_id);assert.equal(body.end.date,'2026-10-01');assert.equal(body.colorId,'5');assert.match(body.description,/&lt;Recipient&gt;/);assert.deepEqual(body.attendees,[]);assert.equal(body.visibility,'default');
+assert.equal(eventBody({...order,method:'pickup'},job.event_id).colorId,'5');
 for(const method of ['pickup','delivery']){
  const paid=eventBody({...order,method,payment_status:'paid'},job.event_id);
- assert.equal(paid.colorId,'10');
+ assert.equal(paid.colorId,'5');
  assert.match(paid.summary,method==='pickup'?/Pickup/:/Delivery/);
 }
 for(const payment_status of ['awaiting_payment','under_review','rejected']){
  const unpaid=eventBody({...order,payment_status,status:'pending_confirmation'},job.event_id);
- assert.equal(unpaid.colorId,'5');
+ assert.equal(unpaid.colorId,'1');
  assert.equal(unpaid.visibility,'default');
  assert.match(unpaid.summary,/^Unpaid · /);
  assert.match(unpaid.description,/Payment: /);
@@ -35,7 +35,7 @@ for(const payment_status of ['awaiting_payment','under_review','rejected']){
  await f.client.sync('elio@example.test',{...job,desired:{...order,payment_status:'paid'}});
  const update=JSON.parse(f.calls.at(-1).body);
  assert.equal(update.id,job.event_id);
- assert.equal(update.colorId,'10');
+ assert.equal(update.colorId,'5');
  assert.doesNotMatch(update.summary,/Unpaid/);
 }
 const album='a'.repeat(64);

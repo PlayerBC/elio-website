@@ -2,7 +2,7 @@
 
 Staff open **Calendar** in the kitchen dashboard to see paid orders by fulfillment date. The dashboard marks pickup in green and delivery in blue. The day view and month agenda support search, fulfillment and area filters, and copying customer details.
 
-Google Calendar shows active paid orders in green, unpaid orders in yellow, and completed orders in grey. Pickup or delivery appears in the event title. Expired website reservations are removed.
+Google Calendar shows active paid orders in yellow, unpaid orders in lavender, and completed orders in grey. Pickup or delivery appears in the event title. Expired website reservations are removed.
 
 ELIO syncs all-day order events to the staff calendar using **Default visibility**. Staff with **See event details** can read the customer and fulfillment information. To subscribe, staff open their calendar invitation and add the calendar. Order events have no guests. Reschedule orders in the order editor.
 

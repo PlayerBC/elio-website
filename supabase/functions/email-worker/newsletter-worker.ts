@@ -1,11 +1,31 @@
 import { env, service } from "../_shared/server.ts";
 import { newsletterHeaders, renderNewsletterEmail } from "../_shared/newsletter-emails.ts";
+import { readPublishedPhotos, websitePhotoUrl } from "../../../dist/assets/website-photo-slots.js";
+
+const signupPhotoSlots: Record<string,string> = {
+  newsletter_confirmation: "home_hero",
+  newsletter_welcome: "home_box",
+  newsletter_welcome_back: "shop_hero",
+};
+
+export function newsletterPhotoLookup(config: {supabaseUrl:string; supabasePublishableKey:string}, fetcher = fetch) {
+  let photos: Promise<Record<string,{path:string;alt:string}>> | undefined;
+  return async (eventType: string) => {
+    const slot = signupPhotoSlots[eventType];
+    if (!slot) return;
+    photos ??= readPublishedPhotos(config,{fetcher,timeout:3000}).catch(() => ({}));
+    const published = await photos;
+    const photo = published[slot] || published.home_hero || published.home_box || published.shop_hero;
+    if (photo) return {url:websitePhotoUrl(photo.path,config.supabaseUrl),alt:photo.alt};
+  };
+}
 
 // Called only after the existing worker has verified its private Vault credential.
 // Order and marketing queues are separate; a newsletter error never stops orders.
 export async function deliverNewsletters(key: string) {
   // Marketing mail has its own identity; never inherit the order sender.
   const sender = env("NEWSLETTER_EMAIL_FROM") || "Elio Newsletter <news@eliocheesecakes.com>";
+  const photoFor = newsletterPhotoLookup({supabaseUrl:env("SUPABASE_URL"),supabasePublishableKey:env("SUPABASE_ANON_KEY")});
   const stats = { accepted: 0, skipped: 0, failed: 0, acknowledgement_pending: 0, unavailable: false };
   try {
     const claimed = await service("newsletter_claim_emails", { limit: 3 });
@@ -30,7 +50,7 @@ export async function deliverNewsletters(key: string) {
           throw new Error("Campaigns require Resend Broadcasts.");
         }
         if (!current.provider_payload) {
-          const rendered = renderNewsletterEmail(current.payload);
+          const rendered = renderNewsletterEmail(current.payload, await photoFor(current.payload.event_type));
           const provider_payload = {
             from: sender, to: [current.to_email], reply_to: "elio.cheesecakes@gmail.com",
             subject: String(current.subject || "Elio Newsletter").replace(/[\r\n]/g, " "),

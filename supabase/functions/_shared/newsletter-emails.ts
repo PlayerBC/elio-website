@@ -8,7 +8,7 @@ const safeHttps = (value: unknown): string => {
 };
 const token = (value: unknown): string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value) ? value : "";
 
-export function renderNewsletterEmail(payload: any): { html: string; text: string } {
+export function renderNewsletterEmail(payload: any, websitePhoto?: {url: string; alt: string}): { html: string; text: string } {
   const settings = payload?.settings || {};
   const siteValue = safeHttps(settings.site_url);
   if (!siteValue) throw new Error("A valid newsletter website URL is required.");
@@ -22,7 +22,8 @@ export function renderNewsletterEmail(payload: any): { html: string; text: strin
   unsubscribe.hash = new URLSearchParams({ unsubscribe: unsubscribeToken }).toString();
   const isPreview = payload.subscriber?.email === "preview@example.test" || payload.event_type === "newsletter_test_campaign";
   if (!unsubscribeToken && !isPreview && !isBroadcast) throw new Error("Newsletter unsubscribe link is missing.");
-  const hero = new URL("assets/home-editorial-hero.webp", site).toString();
+  const source = safeHttps(websitePhoto?.url);
+  const hero = source ? `<img src="${e(source)}" width="656" alt="${e(websitePhoto?.alt || "Elio Basque cheesecakes")}" style="display:block;width:100%;height:auto;border:0;margin:22px 0">` : "";
   let heading = "", intro = "", body = "", plain = "", subject = "";
 
   if (payload.event_type === "newsletter_confirmation") {
@@ -35,7 +36,7 @@ export function renderNewsletterEmail(payload: any): { html: string; text: strin
     intro = "Confirm your email for Elio news, special offers, exclusive promo codes, and your personal 5% welcome code.";
     const terms = "Minimum order ₱500. Maximum discount ₱100. One use per subscriber, valid for 14 days after confirmation. Sign in at checkout with this email address to use your code. Delivery is excluded; one promo code per order.";
     body = emailIntro("Elio Newsletter", heading, intro)
-      + `<img src="${e(hero)}" width="656" alt="An individual Elio Basque cheesecake with a caramelized top" style="display:block;width:100%;height:auto;border:0;margin:22px 0">`
+      + hero
       + emailButton("Confirm subscription", confirm.toString())
       + `<p style="margin:0 0 18px;font-size:13px;color:#786858">This confirmation link is valid for 48 hours. Your discount code arrives in a separate email after you confirm.</p>`
       + emailPanel("Your welcome offer", `<p style="margin:0;font-size:13px;line-height:1.8">${e(terms)}</p>`)
@@ -51,7 +52,7 @@ export function renderNewsletterEmail(payload: any): { html: string; text: strin
     const terms = `${Number(offer.value)}% off products with a minimum order of ${money(offer.min_subtotal_cents)}, up to ${money(offer.cap_cents)} off. Use once by ${expiry} (Manila time). Sign in using ${payload.subscriber.email} at checkout. Delivery is excluded. Cannot be combined with another promo code.`;
     const shop = new URL("order.html", site).toString();
     body = emailIntro("Welcome to the Elio Newsletter", heading, intro)
-      + `<img src="${e(hero)}" width="656" alt="Elio square Basque cheesecake" style="display:block;width:100%;height:auto;border:0;margin:22px 0">`
+      + hero
       + emailPanel("A little something for your next box", `<p style="margin:0 0 10px;font:32px/1.2 Georgia,serif;color:#63412d">${e(offer.value)}% off</p><p style="margin:0 0 16px;font:bold 27px/1.4 Arial,sans-serif;letter-spacing:4px;color:#39251c">${e(offer.code)}</p><p style="margin:0;font-size:13px;line-height:1.8">${e(terms)}</p>`, "sand")
       + emailButton("Explore our boxes", shop);
     plain = `${heading}\n\n${intro}\n\nYour personal code: ${offer.code}\n\n${terms}\n\nExplore our boxes:\n${shop}`;
@@ -80,7 +81,7 @@ export function renderNewsletterEmail(payload: any): { html: string; text: strin
     intro = "It’s lovely to have you back. You’re on the list again for new flavors, seasonal collections, special offers, and exclusive promo codes.";
     const shop = new URL("order.html", site).toString();
     body = emailIntro("Elio Newsletter", heading, intro)
-      + `<img src="${e(hero)}" width="656" alt="Elio square Basque cheesecake" style="display:block;width:100%;height:auto;border:0;margin:22px 0">`
+      + hero
       + `<p style="margin:0 0 22px;font-size:15px;line-height:1.8;color:#665649">A little Elio in your inbox, and something delicious to look forward to.</p>`
       + emailButton("Discover what’s baking", shop);
     plain = `${heading}\n\n${intro}\n\nA little Elio in your inbox, and something delicious to look forward to.\n\nDiscover what’s baking:\n${shop}`;

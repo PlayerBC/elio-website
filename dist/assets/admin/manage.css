@@ -172,6 +172,9 @@
 /* Stock defaults and bulk editing */
 .quantity-month-tools .button-secondary:hover,.quantity-bulk .button-secondary:hover,.quantity-default-panel .button-secondary:hover{background:var(--caramel);color:#fff}
 .quantity-default-panel{margin-bottom:24px}
+.quantity-default-panel h3{font-size:14px;margin:0}
+.quantity-default-panel form+form{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
+#daily-box-limit [data-action="inherit-box-limit"]{margin-top:7px}
 .quantity-default-panel form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center}
 .quantity-default-panel h2{margin:0 0 8px}.quantity-default-panel p{font-size:12px;line-height:1.7;margin:4px 0;color:var(--muted)}
 .quantity-default-controls{display:flex;gap:12px;align-items:flex-end}.quantity-default-controls .field{margin:0;max-width:210px}

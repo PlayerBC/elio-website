@@ -25,10 +25,16 @@ async function make(width=1440){
   const ok=result=>({data:structuredClone(result),error:null}),fail=error=>({data:null,error});
   if(action==='catalog')return ok(data.catalog);
   if(action==='get_order'){if(data.readError)return fail(data.readError);return ok(payload.order_id==='order2'?data.otherOrder:data.order);}
-  if(action==='admin_bootstrap'){if(data.bootstrapError)return fail(data.bootstrapError);return ok({role:data.role,products:[data.product,...data.flavors],categories:[],inventory:data.inventory,promos:[],zones:[],orders:[data.order,data.otherOrder],settings:data.settings,staff:[],inventory_default:60,daily_box_limits:data.boxLimits||[],flavor_menus:{current_month:month+'-01',next_month:nextMonth+'-01',menus:data.menus},email_status:[]});}
+  if(action==='admin_bootstrap'){if(data.bootstrapError)return fail(data.bootstrapError);return ok({role:data.role,products:[data.product,...data.flavors],categories:[],inventory:data.inventory,promos:[],zones:[],orders:[data.order,data.otherOrder],settings:data.settings,staff:[],inventory_default:60,box_defaults:data.boxDefaults||{},daily_box_limits:data.boxLimits||[],flavor_menus:{current_month:month+'-01',next_month:nextMonth+'-01',menus:data.menus},email_status:[]});}
   if(action==='quote'){if(data.expiredPromo&&payload.promo_code)return fail({message:'This code has expired.',code:'P0001'});const discount=payload.promo_code?data.discount:0;return ok({...data.order,discount_cents:discount,total_cents:105000-discount,promo_snapshot:payload.promo_code?{code:payload.promo_code}:null});}
+  if(action==='save_monthly_box_default'){
+   data.boxDefaults??={};
+   if((data.boxDefaults[payload.month]??null)!==payload.expected)return fail({message:'The monthly box default changed.'});
+   if(payload.capacity===null)delete data.boxDefaults[payload.month];else data.boxDefaults[payload.month]=payload.capacity;
+   return ok({box_defaults:data.boxDefaults});
+  }
   if(action==='save_box_quantities'){
-   data.boxLimits=payload.box_limits.map(row=>({date:row.date,capacity:row.capacity,configured:true,reserved:4}));
+   data.boxLimits=payload.box_limits.map(row=>({date:row.date,capacity:row.capacity,configured:!row.inherit,reserved:4}));
    return ok({inventory:data.inventory,daily_box_limits:data.boxLimits});
   }
   if(action==='save_inventory'){if(data.mutationError)return fail(data.mutationError);for(const row of payload.rows){const old=data.inventory.find(i=>i.product_id===row.product_id&&i.date===row.date);if(old&&row.capacity<old.reserved)return fail({message:'Stock is reserved by another order.',code:'P0001'});if(old)Object.assign(old,row,{configured:true});else data.inventory.push({...row,remaining:row.capacity,reserved:0,configured:true});}return ok(data.inventory);}
@@ -128,7 +134,7 @@ try{
   else{await page.locator('[data-form=order-action] .form-error').filter({hasText:failure==='mutation'?'order changed':'Connection interrupted'}).waitFor();assert.equal(await page.locator('#dialog-body').getByText('Paid',{exact:true}).count(),0);assert.equal(data.order.payment_status,'under_review');}
   assert.equal(data.calls.filter(c=>c.action==='approve_payment').length,1);await finish(t,'approval '+failure+' distinguishes confirmed mutation from refresh failure with no automatic retry');
  }
- for(const width of [390,1440]){
+ for(const width of [320,390,1440]){
   const t=await make(width),{page,data}=t;
   data.boxLimits=[{date,capacity:null,configured:false,reserved:4}];
   await admin(t);await view(page,'inventory');
@@ -136,7 +142,14 @@ try{
   const day=page.locator('[data-calendar-date="'+date+'"]'),limit=page.getByLabel('Maximum boxes per date');
   const prior=page.locator('[data-calendar-date][aria-pressed="true"]');
   for(const d of await prior.evaluateAll(buttons=>buttons.map(b=>b.dataset.calendarDate)))await page.locator('[data-calendar-date="'+d+'"]').click();
-  await day.click();await limit.fill('20');
+  const monthField=page.locator('input[name=monthly_box_default]'),saveDefault=page.getByRole('button',{name:'Save box default'});
+  const selected=date.slice(0,7),other=selected===month?nextMonth:month;
+  await monthField.fill('24');await saveDefault.click();
+  await page.waitForFunction(()=>document.querySelector('[name=monthly_box_default]').defaultValue==='24');
+  await page.locator('#inventory-month').selectOption(other);assert.equal(await monthField.inputValue(),'');
+  await page.locator('#inventory-month').selectOption(selected);assert.equal(await monthField.inputValue(),'24');
+  await day.click();assert.match(await page.locator('#box-limit-status').innerText(),/Monthly default · 20 left · 4 already booked/);
+  await limit.fill('20');
   assert.match(await page.locator('#box-limit-status').innerText(),/16 left · 4 already booked/);
   const save=page.locator('[data-form=inventory] [type=submit]');
   await save.click();await page.waitForFunction(()=>document.querySelector('#daily-box-capacity').disabled);
@@ -146,6 +159,13 @@ try{
   await page.getByRole('button',{name:'Remove daily box limit'}).click();await save.click();
   await page.waitForFunction(()=>document.querySelector('#daily-box-capacity').disabled);
   assert.equal(data.boxLimits[0].capacity,null);
+  await day.click();assert.match(await page.locator('#box-limit-status').innerText(),/Date override · No limit/);
+  await page.getByRole('button',{name:'Use monthly default'}).click();await save.click();
+  await page.waitForFunction(()=>document.querySelector('#daily-box-capacity').disabled);
+  await day.click();assert.equal(await limit.inputValue(),'24');
+  assert.match(await page.locator('#box-limit-status').innerText(),/Monthly default · 20 left/);
+  await page.locator('.quantity-default-panel').screenshot({path:join(out,'monthly-stock-'+width+'.png')});
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   data.catalog.settings.daily_box_remaining={[date]:1};
   await page.goto(origin+'/order.html');await page.locator('[data-product="box"]').click();
   await page.locator('#product-quantity').fill('2');

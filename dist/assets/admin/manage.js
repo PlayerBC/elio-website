@@ -43,7 +43,7 @@ import { mountLiveChecklist } from './live-checklist.js';
 import { mountOrderChecklists } from './order-checklists.js';
 import { productLabelSettings, labelTextColor, MAX_LABEL_LENGTH } from './product-label.js';
 import { dateCalendar, bindDateCalendars, calendarDates, calendarMonthDays } from './date-calendar.js';
-import { boxLimitKey, boxLimitSelection, boxLimitChanges, quantitySelection, quantitySaveRows, quantityStatus, bulkQuantityDrafts } from './daily-quantities.js';
+import { boxLimitKey, inheritBoxLimit, boxLimitSelection, boxLimitChanges, quantitySelection, quantitySaveRows, quantityStatus, bulkQuantityDrafts } from './daily-quantities.js';
 import { analyticsDateRange, buildAnalytics } from './analytics.js';
 import { renderFlavorMenus, flavorMenuFields, menuMonths, menuFor, monthLabel, lineupChanged } from './flavor-menus.js?v=menu-photos-2';
 import { renderAnalytics } from './analytics-view.js';
@@ -511,22 +511,26 @@ function productsView() {
     `<div class="product-filters" role="search" aria-label="Filter products"><label class="field product-search">Search products<input id="product-search" type="search" data-product-filter="search" placeholder="Search by product name" value="${esc(f.search)}" aria-controls="product-results" autocomplete="off"></label>${select('product-status', 'Status', option('', 'All statuses', f.status) + option('active', state.view==='flavors'?'Visible in collection':'Shown in shop', f.status) + option('hidden', state.view==='flavors'?'Hidden from collection':'Hidden', f.status), 'data-product-filter="status" aria-controls="product-results"')}${select('product-category', 'Category', option('', 'All categories', f.category) + areaCategories().map(c => option(c.id, c.name, f.category)).join('') + option('__uncategorized__', 'Uncategorized', f.category), 'data-product-filter="category" aria-controls="product-results"')}</div>` +
     `<div class="product-filter-summary"><p class="muted no-margin" id="product-count" role="status">Showing ${products.length} of ${areaProducts().length} ${productNoun(areaProducts().length !== 1)}</p><button type="button" class="button button-quiet" data-action="clear-product-filters" ${productFiltersActive() ? '' : 'disabled'}>Clear filters</button></div><div id="product-results">${productResults(products)}</div>`;
 }
+const monthlyBoxDefault = () => state.box_defaults?.[state.inventoryMonth + '-01'] ?? null;
 function inventoryView() {
   const months=menuMonths(state,manilaDate());
   if (!months.some(m=>m.startsWith(state.inventoryMonth))) {state.inventoryMonth=months[0].slice(0,7);state.inventoryDates=[];state.inventoryDrafts={};}
   const days=calendarMonthDays(state.inventoryMonth).filter(d=>d && d>=manilaDate()), first=days[0],last=days.at(-1);
   return heading('Daily quantities', 'Set the total boxes and individual flavor pieces available for each fulfillment date.') + `<section class="panel quantity-month-tools">${select('inventory_month','Monthly lineup',months.map(m=>option(m.slice(0,7),monthLabel(m)+(menuFor(state,m).published?'':' · Hidden / preparation only'),state.inventoryMonth)).join(''),'id="inventory-month"')}<button type="button" class="button button-secondary" data-action="inventory-whole-month" ${locked()}>Select whole month</button><div class="quantity-range">${input('quantity_from','From',first,'date',`min="${first}" max="${last}"`)}${input('quantity_to','To',last,'date',`min="${first}" max="${last}"`)}<button type="button" class="button button-secondary" data-action="inventory-range" ${locked()}>Select date range</button></div><p>Selections stay within this month. Past dates are excluded. Save quantities to apply your edits.</p></section>` +
-    `<section class="panel quantity-default-panel"><form data-form="inventory-default">${formError}<div><h2>Automatic daily stock</h2><p>One starting total per flavor, per day. Applies to unconfigured dates in this month’s and next month’s lineups, including re-added flavors. Saved daily quantities stay unchanged.</p><p>Ordered pieces count toward the total. Existing orders are protected if they exceed this default. Shop closures and hidden lineups still block new orders.</p></div><div class="quantity-default-controls">${input('inventory_default','Default pieces per flavor',state.inventory_default ?? 0,'number','required min="0" max="1000000" step="1" inputmode="numeric" '+ownerLocked())}<button type="submit" class="button button-secondary" ${ownerLocked()}>Save default</button></div></form></section>` +
+    `<section class="panel quantity-default-panel"><h2>Automatic daily stock</h2>
+    <form data-form="monthly-box-default" data-month="${state.inventoryMonth}-01">${formError}<div><h3>Boxes per day · ${monthLabel(state.inventoryMonth+'-01')}</h3><p>Each date starts with this many boxes across website and POS direct orders. You can set a different limit for an individual date below. Leave blank for no box limit.</p></div><div class="quantity-default-controls">${input('monthly_box_default','Default boxes per day',monthlyBoxDefault() ?? '','number','min="0" max="1000000" step="1" inputmode="numeric" placeholder="No limit" '+ownerLocked())}<button type="submit" class="button button-secondary" ${ownerLocked()}>Save box default</button></div></form>
+    <form data-form="inventory-default">${formError}<div><h3>Pieces per flavor</h3><p>This default applies to each flavor on unconfigured dates in this month’s and next month’s lineups. Ordered pieces count toward the total.</p></div><div class="quantity-default-controls">${input('inventory_default','Default pieces per flavor',state.inventory_default ?? 0,'number','required min="0" max="1000000" step="1" inputmode="numeric" '+ownerLocked())}<button type="submit" class="button button-secondary" ${ownerLocked()}>Save default</button></div></form></section>` +
     `<form data-form="inventory">${formError}${select('quantity_mode','How to apply quantities',option('replace','Replace quantities on selected dates',state.quantityMode)+option('fill_unconfigured','Fill only unconfigured dates',state.quantityMode),'id="quantity-mode"')}<div class="quantity-layout"><aside class="panel quantity-calendar">${dateCalendar('inventory_dates', 'Select dates', state.inventoryDates, 'Choose one or more fulfillment dates.', manilaDate(), !state.connected, { saveLabel: 'Save quantities', selectionLabel: 'Apply quantities to these dates', minDate: manilaDate(), fixedMonth: state.inventoryMonth })}<p class="quantity-explainer">Only this month’s lineup is shown. Fixed sets and custom boxes share these piece quantities. Saving stock never reopens a closed shop or fulfillment date.</p></aside><section class="panel quantity-products"><div id="daily-box-limit">${boxLimitFields()}</div><div class="quantity-products-heading"><div><h2>Flavor quantities</h2><p>Automatic starting total: ${Number(state.inventory_default ?? 0)} pieces per flavor / day</p></div><span>${stockProducts().length} stock items</span></div><p class="quantity-help">Totals include quantities already ordered. Removing a flavor from its lineup clears unsold stock; adding it back uses your automatic daily stock. Hidden lineups remain closed to customer orders.</p><div class="quantity-bulk"><div>${input('bulk_quantity','Set all flavors to','', 'number','min="0" max="1000000" step="1" inputmode="numeric" placeholder="Total" '+locked())}<button type="button" class="button button-secondary" data-action="bulk-quantities" ${locked()}>Apply to all flavors</button></div><p>Applies to every flavor below on your selected dates. Review the totals, then click Save quantities.</p></div><div id="quantity-products">${inventoryProducts()}</div><div class="quantity-save"><p id="quantity-save-summary" aria-live="polite">${inventorySaveSummary()}</p><button type="button" class="button button-secondary" data-action="reset-quantities">Reset edits</button><button type="submit" class="button" ${locked()}>Save quantities</button></div></section></div></form>`;
 }
 function boxLimitFields() {
-  const selection = boxLimitSelection(state.inventoryDates, state.daily_box_limits, state.inventoryDrafts);
+  const selection = boxLimitSelection(state.inventoryDates, state.daily_box_limits, state.inventoryDrafts, monthlyBoxDefault());
   const disabled = !state.connected || !state.inventoryDates.length ? 'disabled' : '';
   return `<h2>Daily box limit</h2><p>Website and POS direct orders share this total. Pop-up sales use their own stock.</p>
     <label for="daily-box-capacity">Maximum boxes per date</label>
     <div class="quantity-input-row"><input id="daily-box-capacity" data-quantity-id="${boxLimitKey}" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="${esc(selection.value)}" placeholder="${selection.mixed ? 'Mixed' : 'No limit'}" aria-describedby="box-limit-status" ${disabled}>
     <button type="button" class="button button-quiet" data-action="unlimit-quantity" data-id="${boxLimitKey}" aria-label="Remove daily box limit" ${disabled}>No limit</button></div>
-    <small id="box-limit-status" aria-live="polite">${esc(selection.status)}</small>`;
+    <small id="box-limit-status" aria-live="polite">${esc(selection.status)}</small>
+    <button type="button" class="button button-quiet" data-action="inherit-box-limit" ${disabled}>Use monthly default</button>`;
 }
 function inventorySaveSummary() {
   const dates = state.inventoryDates.length;
@@ -1049,6 +1053,7 @@ async function onAction(button) {
       state.inventoryDrafts = bulkQuantityDrafts(stockProducts(), $('[name="bulk_quantity"]').value, state.inventoryDrafts);
       updateInventoryProducts(); break;
     }
+    case 'inherit-box-limit': state.inventoryDrafts[boxLimitKey] = inheritBoxLimit; updateInventoryProducts(); $('#daily-box-capacity')?.focus(); break;
     case 'unlimit-quantity': state.inventoryDrafts[id] = ''; updateInventoryProducts(); $(`[data-quantity-id="${CSS.escape(id)}"]`)?.focus(); break;
     case 'reset-quantities': monthDrafts.clear(state.inventoryMonth);state.inventoryDrafts = {}; updateInventoryProducts(); break;
     case 'close-dialog': closeDialog(); break;
@@ -1222,7 +1227,7 @@ document.addEventListener('input', event => {
     const id = target.dataset.quantityId;
     state.inventoryDrafts[id] = target.value;
     target.placeholder = 'No limit';
-    if (id === boxLimitKey) $('#box-limit-status').textContent = boxLimitSelection(state.inventoryDates, state.daily_box_limits, state.inventoryDrafts).status;
+    if (id === boxLimitKey) $('#box-limit-status').textContent = boxLimitSelection(state.inventoryDates, state.daily_box_limits, state.inventoryDrafts, monthlyBoxDefault()).status;
     else $('[data-quantity-status]', target.closest('[data-quantity-product]')).textContent = quantityStatus(quantitySelection(id, state.inventoryDates, state.inventory, state.inventoryDrafts), state.inventoryDates);
     $('#quantity-save-summary').textContent = inventorySaveSummary();
   }
@@ -1466,6 +1471,12 @@ async function submitForm(form, submitter) {
       if (!localities.length) throw new Error('Add at least one covered city / barangay location.');
       await api('save_zone', { ...editorVersion(form), zone: { ...(form.dataset.id ? { id: form.dataset.id } : {}), name: fieldValue(form, 'name'), description: fieldValue(form, 'description'), localities, fee_cents: cents(fieldValue(form, 'fee')), active: fieldChecked(form, 'active') } });
       closeDialog(); await refresh(); toast('Delivery zone saved.'); break;
+    }
+    case 'monthly-box-default': {
+      const month = form.dataset.month, value = fieldValue(form, 'monthly_box_default').trim();
+      const result = await api('save_monthly_box_default', { month, capacity:value === '' ? null : Number(value), expected:state.box_defaults?.[month] ?? null });
+      state.box_defaults = result.box_defaults;
+      render(); toast('Daily box default saved for '+monthLabel(month)+'.'); break;
     }
     case 'inventory-default': {
       const result = await api('save_inventory_default', { quantity: Number(fieldValue(form, 'inventory_default')) });

@@ -153,7 +153,7 @@ export function basketStockIssues(items,products,inventory,date,settings={}){
     return quantity>remaining?[`${f.name||f.label||'A flavor'}: only ${remaining} pieces available${date?' for this date':''}. Adjust your basket or choose another date.`]:[];
   });
 }
-export function firstAvailableDate(items,products,settings,inventory,now=new Date()){
+export function firstAvailableDate(items,products,settings,inventory,now=new Date(),method='pickup'){
   if(settings.paused)return '';
   const {today,maxDate}=customerBookingWindow(now,true);
   for(let date=today;date<=maxDate;date=addDays(date,1)){
@@ -161,10 +161,10 @@ export function firstAvailableDate(items,products,settings,inventory,now=new Dat
       const valid=items.every(line=>{
         const p=products.find(p=>p.id===line.product_id);if(!p)return false;
         try{selectionPrice(p,line.selections||{});}catch{return false;}
-        return availability(p,date,settings,inventory,now,'pickup').available;
+        return availability(p,date,settings,inventory,now,method).available;
       });
       if(valid&&!basketStockIssues(items,products,inventory,date,settings).length)return date;
-    }else if(products.some(p=>availability(p,date,settings,inventory,now,'pickup').available))return date;
+    }else if(products.some(p=>availability(p,date,settings,inventory,now,method).available))return date;
   }
   return '';
 }

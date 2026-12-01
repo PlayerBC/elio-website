@@ -4,11 +4,12 @@ export const boxLimitKey = 'daily_box_limit';
 
 export const inheritBoxLimit = 'inherit';
 
-export function boxLimitSelection(dates, saved = [], drafts = {}, monthDefault = null) {
-  const rows = dates.map(date => saved.find(row => row.date === date));
+export function boxLimitSelection(dates, saved = [], drafts = {}, monthDefault = null, mode = 'replace') {
+  const edited = Object.hasOwn(drafts, boxLimitKey);
+  const rows = dates.map(date => saved.find(row => row.date === date))
+    .filter(row => !edited || mode !== 'fill_unconfigured' || !row?.configured);
   const capacities = rows.map(row => row?.configured ? row.capacity : monthDefault);
   const values = capacities.map(capacity => capacity == null ? '' : String(capacity));
-  const edited = Object.hasOwn(drafts, boxLimitKey);
   const mixed = !edited && new Set(values).size > 1;
   const inherit = edited && drafts[boxLimitKey] === inheritBoxLimit;
   const value = inherit ? String(monthDefault ?? '') : edited ? drafts[boxLimitKey] : mixed ? '' : values[0] ?? '';
@@ -16,7 +17,7 @@ export function boxLimitSelection(dates, saved = [], drafts = {}, monthDefault =
   const booked = rows.map(row => Number(row?.reserved || 0));
   const low = Math.min(...booked), high = Math.max(...booked);
   const count = low === high ? String(low) : low + '–' + high;
-  let status = 'Select a date to set its box limit.';
+  let status = dates.length ? 'All selected dates already have a box limit. No dates will change.' : 'Select a date to set its box limit.';
   if (rows.length) {
     const bookedText = count + ' already booked' + (rows.length > 1 ? ' per date' : '');
     const left = booked.map(n => Math.max(0, Number(value) - n));
@@ -43,10 +44,11 @@ export function boxLimitChanges(dates, saved = [], drafts = {}, mode = 'replace'
 
 // Missing rows mean zero; explicit null capacities mean unlimited. Drafts contain only
 // products explicitly edited, so mixed or untouched limits are never replaced.
-export function quantitySelection(productId, dates, inventory, drafts = {}) {
-  const rows = dates.map(date => inventory.find(row => row.product_id === productId && row.date === date));
-  const values = rows.map(row => !row ? '0' : row.capacity == null ? '' : String(row.capacity));
+export function quantitySelection(productId, dates, inventory, drafts = {}, mode = 'replace') {
   const edited = Object.hasOwn(drafts, productId);
+  const rows = dates.map(date => inventory.find(row => row.product_id === productId && row.date === date))
+    .filter(row => !edited || mode !== 'fill_unconfigured' || !row || row.configured === false);
+  const values = rows.map(row => !row ? '0' : row.capacity == null ? '' : String(row.capacity));
   const mixed = !edited && new Set(values).size > 1;
   return {
     edited, mixed, value: edited ? drafts[productId] : mixed ? '' : values[0] ?? '',
@@ -71,7 +73,10 @@ export function quantitySaveRows(products, inventory, selectedDates, drafts, tod
       const saved = inventory.find(row => row.product_id === product.id && row.date === date);
       if (mode === 'fill_unconfigured' && saved && saved.configured !== false) continue;
       if (capacity !== null && capacity < Number(saved?.reserved || 0)) throw new Error(`${product.name}: ${saved.reserved} already ordered on ${date}. The total cannot be lower than that.`);
-      if (!saved || saved.configured === false || saved.capacity !== capacity || saved.available === false) rows.push({ product_id: product.id, date, capacity, available: true });
+      if (!saved || saved.configured === false || saved.capacity !== capacity || saved.available === false) {
+        const expected = saved ? { capacity: saved.capacity ?? null, available: saved.available !== false, configured: saved.configured !== false } : null;
+        rows.push({ product_id: product.id, date, capacity, available: true, expected });
+      }
     }
   }
   return rows;
@@ -79,6 +84,7 @@ export function quantitySaveRows(products, inventory, selectedDates, drafts, tod
 
 export function quantityStatus(selection, dates) {
   if (!dates.length) return 'Select a date to view quantities';
+  if (!selection.reserved.length) return 'All selected dates already have a flavor quantity. No dates will change.';
   if (selection.paused && !selection.edited) return 'Stock not enabled on a selected date. Enter a total to enable it; shop closures still apply.';
   const min = Math.min(...selection.reserved), max = Math.max(...selection.reserved);
   const ordered = min === max ? String(min) : `${min}–${max}`;

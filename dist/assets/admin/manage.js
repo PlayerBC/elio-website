@@ -523,24 +523,25 @@ function inventoryView() {
     `<form data-form="inventory">${formError}${select('quantity_mode','How to apply quantities',option('replace','Replace quantities on selected dates',state.quantityMode)+option('fill_unconfigured','Fill only unconfigured dates',state.quantityMode),'id="quantity-mode"')}<div class="quantity-layout"><aside class="panel quantity-calendar">${dateCalendar('inventory_dates', 'Select dates', state.inventoryDates, 'Choose one or more fulfillment dates.', manilaDate(), !state.connected, { saveLabel: 'Save quantities', selectionLabel: 'Apply quantities to these dates', minDate: manilaDate(), fixedMonth: state.inventoryMonth })}<p class="quantity-explainer">Only this month’s lineup is shown. Fixed sets and custom boxes share these piece quantities. Saving stock never reopens a closed shop or fulfillment date.</p></aside><section class="panel quantity-products"><div id="daily-box-limit">${boxLimitFields()}</div><div class="quantity-products-heading"><div><h2>Flavor quantities</h2><p>Automatic starting total: ${Number(state.inventory_default ?? 0)} pieces per flavor / day</p></div><span>${stockProducts().length} stock items</span></div><p class="quantity-help">Totals include quantities already ordered. Removing a flavor from its lineup clears unsold stock; adding it back uses your automatic daily stock. Hidden lineups remain closed to customer orders.</p><div class="quantity-bulk"><div>${input('bulk_quantity','Set all flavors to','', 'number','min="0" max="1000000" step="1" inputmode="numeric" placeholder="Total" '+locked())}<button type="button" class="button button-secondary" data-action="bulk-quantities" ${locked()}>Apply to all flavors</button></div><p>Applies to every flavor below on your selected dates. Review the totals, then click Save quantities.</p></div><div id="quantity-products">${inventoryProducts()}</div><div class="quantity-save"><p id="quantity-save-summary" aria-live="polite">${inventorySaveSummary()}</p><button type="button" class="button button-secondary" data-action="reset-quantities">Reset edits</button><button type="submit" class="button" ${locked()}>Save quantities</button></div></section></div></form>`;
 }
 function boxLimitFields() {
-  const selection = boxLimitSelection(state.inventoryDates, state.daily_box_limits, state.inventoryDrafts, monthlyBoxDefault());
+  const selection = boxLimitSelection(state.inventoryDates, state.daily_box_limits, state.inventoryDrafts, monthlyBoxDefault(), state.quantityMode);
   const disabled = !state.connected || !state.inventoryDates.length ? 'disabled' : '';
   return `<h2>Daily box limit</h2><p>Website and POS direct orders share this total. Pop-up sales use their own stock.</p>
     <label for="daily-box-capacity">Maximum boxes per date</label>
     <div class="quantity-input-row"><input id="daily-box-capacity" data-quantity-id="${boxLimitKey}" type="number" min="0" max="1000000" step="1" inputmode="numeric" value="${esc(selection.value)}" placeholder="${selection.mixed ? 'Mixed' : 'No limit'}" aria-describedby="box-limit-status" ${disabled}>
     <button type="button" class="button button-quiet" data-action="unlimit-quantity" data-id="${boxLimitKey}" aria-label="Remove daily box limit" ${disabled}>No limit</button></div>
     <small id="box-limit-status" aria-live="polite">${esc(selection.status)}</small>
-    <button type="button" class="button button-quiet" data-action="inherit-box-limit" ${disabled}>Use monthly default</button>`;
+    <button type="button" class="button button-quiet" data-action="inherit-box-limit" ${state.quantityMode === 'fill_unconfigured' ? 'disabled' : disabled}>Use monthly default</button>`;
 }
 function inventorySaveSummary() {
   const dates = state.inventoryDates.length;
   const count = Object.keys(state.inventoryDrafts).filter(id => id !== boxLimitKey).length;
   const changes = [Object.hasOwn(state.inventoryDrafts, boxLimitKey) && 'Daily box limit', count && `${count} edited product${count === 1 ? '' : 's'}`].filter(Boolean);
+  if (changes.length && state.quantityMode === 'fill_unconfigured') return 'Only unconfigured quantities on selected dates will change.';
   return changes.length ? `${changes.join(' and ')} will apply to ${dates} selected date${dates === 1 ? '' : 's'}.` : dates ? `${dates} date${dates === 1 ? '' : 's'} selected. Saved limits are shown; mixed limits stay unchanged until edited.` : 'Select at least one date to begin.';
 }
 function inventoryProducts() {
   const rows = products => products.map(product => {
-    const value = quantitySelection(product.id, state.inventoryDates, state.inventory, state.inventoryDrafts);
+    const value = quantitySelection(product.id, state.inventoryDates, state.inventory, state.inventoryDrafts, state.quantityMode);
     const id = `quantity-${product.id}`, disabled = !state.connected || !state.inventoryDates.length;
     const photo = safeImage(product.photos?.[0]);
     return `<div class="quantity-product" data-quantity-product="${esc(product.id)}"><div class="quantity-photo">${photo ? `<img src="${esc(photo)}" alt="" loading="lazy">` : '<span>No photo</span>'}</div><div class="quantity-product-name"><label for="${esc(id)}">${esc(product.name)}</label><small>${product.kind === 'flavor' ? 'Individual pieces' : 'Boxes / sets'}</small>${product.active ? '' : `<span class="quantity-hidden">Hidden from menu</span>`}</div><div class="quantity-control-field"><label class="sr-only" for="${esc(id)}">${esc(product.name)} total quantity per date</label><div class="quantity-input-row"><input id="${esc(id)}" data-quantity-id="${esc(product.id)}" data-quantity-stepper type="number" min="0" max="1000000" step="1" inputmode="numeric" value="${esc(value.value)}" placeholder="${value.mixed ? 'Mixed' : 'No limit'}" aria-describedby="${esc(id)}-status" ${disabled ? 'disabled' : ''}><button type="button" class="button button-quiet" data-action="unlimit-quantity" data-id="${esc(product.id)}" aria-label="Remove limit for ${esc(product.name)}" ${disabled ? 'disabled' : ''}>No limit</button></div><small id="${esc(id)}-status" data-quantity-status>${esc(quantityStatus(value, state.inventoryDates))}</small></div></div>`;
@@ -1227,8 +1228,8 @@ document.addEventListener('input', event => {
     const id = target.dataset.quantityId;
     state.inventoryDrafts[id] = target.value;
     target.placeholder = 'No limit';
-    if (id === boxLimitKey) $('#box-limit-status').textContent = boxLimitSelection(state.inventoryDates, state.daily_box_limits, state.inventoryDrafts, monthlyBoxDefault()).status;
-    else $('[data-quantity-status]', target.closest('[data-quantity-product]')).textContent = quantityStatus(quantitySelection(id, state.inventoryDates, state.inventory, state.inventoryDrafts), state.inventoryDates);
+    if (id === boxLimitKey) $('#box-limit-status').textContent = boxLimitSelection(state.inventoryDates, state.daily_box_limits, state.inventoryDrafts, monthlyBoxDefault(), state.quantityMode).status;
+    else $('[data-quantity-status]', target.closest('[data-quantity-product]')).textContent = quantityStatus(quantitySelection(id, state.inventoryDates, state.inventory, state.inventoryDrafts, state.quantityMode), state.inventoryDates);
     $('#quantity-save-summary').textContent = inventorySaveSummary();
   }
   if (target.closest('[data-form="order-edit"]')) $('#edit-save-notice').innerHTML = '';
@@ -1267,7 +1268,12 @@ document.addEventListener('change', async event => {
         if(form.isConnected){const photos=JSON.parse(fieldValue(form,'photos')||'[]');form.elements.photos.value=JSON.stringify([result.url,...photos.slice(1)]);$('#menu-photo-preview').innerHTML=`<img src="${esc(result.url)}" alt="New flavor cover" style="width:110px;height:90px;object-fit:cover;border-radius:8px">`;}
       } finally {form.dataset.busy='false';controls.forEach((c,i)=>c.disabled=disabled[i]);} return;
     }
-    if (target.id === 'quantity-mode') {state.quantityMode=target.value;return;}
+    if (target.id === 'quantity-mode') {
+      state.quantityMode=target.value;
+      if (state.quantityMode === 'fill_unconfigured' && state.inventoryDrafts[boxLimitKey] === inheritBoxLimit) delete state.inventoryDrafts[boxLimitKey];
+      updateInventoryProducts();
+      return;
+    }
     if (target.id === 'inventory-month') {
       if(state.inventorySaving){target.value=state.inventoryMonth;return;}
       monthDrafts.remember(state.inventoryMonth,{dates:state.inventoryDates,drafts:state.inventoryDrafts,mode:state.quantityMode});
@@ -1479,7 +1485,7 @@ async function submitForm(form, submitter) {
       render(); toast('Daily box default saved for '+monthLabel(month)+'.'); break;
     }
     case 'inventory-default': {
-      const result = await api('save_inventory_default', { quantity: Number(fieldValue(form, 'inventory_default')) });
+      const result = await api('save_inventory_default', { quantity: Number(fieldValue(form, 'inventory_default')), expected: state.inventory_default });
       Object.assign(state, result); render(); toast('Automatic daily stock saved. Existing daily quantities were kept.'); break;
     }
     case 'inventory': {

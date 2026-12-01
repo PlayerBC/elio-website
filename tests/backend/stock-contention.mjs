@@ -133,6 +133,12 @@ try {
   assert.equal(await sales(),1);assert.equal(await h.remaining(flavor,day),3);
   assert.equal((await api('catalog')).settings.daily_box_remaining[day],0);
   console.log('PASS lowering the box limit after checkout preserves the booked box and pieces');
+  const editFlavor=capacity=>['save_inventory',{rows:[{product_id:flavor.id,date:day,capacity,available:true,
+    expected:{capacity:6,available:true,configured:true}}]},ids.staff];
+  const competingFlavorEdits=await collide(editFlavor(5),editFlavor(9));
+  assert.match(competingFlavorEdits.result.error?.message||'',/flavor quantity changed/i);
+  assert.equal(await h.remaining(flavor,day),2);
+  console.log('PASS concurrent flavor edits retain the first capacity and the existing reservation');
 } finally {
   for(const c of clients)await c.end().catch(()=>{});
   if(started)await run(bin('pg_ctl'),['-D',data,'-w','-m','fast','stop'],opts);

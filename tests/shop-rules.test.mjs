@@ -23,6 +23,11 @@ const twoBoxes=[{product_id:'set',quantity:1,selections:{}},{product_id:'custom'
 for(const method of ['pickup','delivery'])assert.match(customerDateIssue('2026-09-26',limited,method,now),/fully booked/);
 assert.equal(firstAvailableDate([],products,limited,inventory,now),'2026-09-27');
 assert.equal(firstAvailableDate(twoBoxes,products,limited,inventory,now),'');
+const deliveryOnly={...limited,pickup_blocked_dates:['2026-09-27']};
+assert.equal(firstAvailableDate([],products,deliveryOnly,inventory,now,'pickup'),'');
+assert.equal(firstAvailableDate([],products,deliveryOnly,inventory,now,'delivery'),'2026-09-27');
+assert.equal(firstAvailableDate([{product_id:'set',quantity:1,selections:{}}],products,deliveryOnly,inventory,now,'delivery'),'2026-09-27');
+assert.equal(firstAvailableDate([],products.map(p=>({...p,pickup_only:true})),deliveryOnly,inventory,now,'delivery'),'');
 assert.match(basketStockIssues(twoBoxes,products,inventory,'2026-09-27',limited)[0],/fewer boxes/);
 assert.equal(basketStockIssues(twoBoxes,products,inventory,'2026-09-27').length,0);
 assert.equal(basketIncreaseLimit(twoBoxes.slice(0,1),0,products,inventory,'2026-09-27',limited).maximum,1);

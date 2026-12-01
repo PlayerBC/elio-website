@@ -5,6 +5,13 @@ const rows=[{product_id:'a',date:dates[0],capacity:20,reserved:12,configured:tru
 assert.equal(quantitySelection('a',['2026-10-04'],rows).value,'0');
 assert.equal(quantitySaveRows([product],rows,dates,{a:'25'},'2026-09-24','fill_unconfigured').length,1);
 assert.equal(quantitySaveRows([product],rows,dates,{a:'25'},'2026-09-24','replace').length,3);
+assert.deepEqual(quantitySaveRows([product],rows,dates,{a:'25'},'2026-09-24','replace').map(r=>r.expected),[
+  {capacity:20,available:true,configured:true}, {capacity:0,available:true,configured:true}, {capacity:0,available:false,configured:false},
+]);
+assert.equal(quantitySaveRows([product],[],dates,{a:'2'},'2026-09-24')[0].expected,null);
+assert.deepEqual(quantitySelection('a',dates,rows,{a:'5'},'fill_unconfigured').reserved,[0]);
+assert.deepEqual(quantitySelection('a',dates.slice(0,2),rows,{a:'5'},'fill_unconfigured').reserved,[]);
+assert.match(boxLimitSelection([dates[0]],[{date:dates[0],capacity:5,configured:true}],{[boxLimitKey]:'7'},20,'fill_unconfigured').status,/no dates will change/i);
 assert.throws(()=>quantitySaveRows([product],rows,dates,{a:'11'},'2026-09-24'),/12 already ordered/);
 assert.equal(quantitySaveRows([product],rows,dates,{a:'11'},'2026-09-24','fill_unconfigured').length,1);
 assert.equal(quantitySaveRows([product],[],['2026-10-04'],{a:'0'},'2026-09-24')[0].capacity,0);

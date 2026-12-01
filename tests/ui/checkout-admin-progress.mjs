@@ -166,6 +166,12 @@ try{
   assert.match(await page.locator('#box-limit-status').innerText(),/Monthly default · 20 left/);
   await page.locator('.quantity-default-panel').screenshot({path:join(out,'monthly-stock-'+width+'.png')});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await monthField.fill('0');await saveDefault.click();
+  await page.waitForFunction(()=>document.querySelector('[name=monthly_box_default]').defaultValue==='0');
+  assert.match(await page.locator('#box-limit-status').innerText(),/Monthly default · 0 left/);
+  await monthField.fill('');await saveDefault.click();
+  await page.waitForFunction(()=>document.querySelector('[name=monthly_box_default]').defaultValue==='');
+  assert.match(await page.locator('#box-limit-status').innerText(),/Monthly default · No limit/);
   data.catalog.settings.daily_box_remaining={[date]:1};
   await page.goto(origin+'/order.html');await page.locator('[data-product="box"]').click();
   await page.locator('#product-quantity').fill('2');

@@ -14,7 +14,7 @@ export async function syncBackup(client=google,dispatch=service,force=false){
  const connection=await dispatch('order_backup_finish',{lease_token:start.lease_token,revision:start.revision,snapshot_at:start.snapshot.generated_at,active_count:start.snapshot.active_count,active_review_count:start.snapshot.active_review_count||0,paid_history_count:start.snapshot.paid_history_count,...proof,error});
  // Only delete an app-tracked superseded revision after database completion.
  // Cleanup failure cannot invalidate the already verified current backup.
- if(!error&&'cleanup' in client)try{await client.cleanup(proof);}catch{/* Retain the extra revision for operator cleanup. */}
+ if(!error&&'cleanup' in client)try{await client.cleanup(proof);}catch(e){console.warn('Superseded backup revision retained',backupError(e));}
  return {ok:!error,connection};
 }
 export const handle=endpoint(async(request,headers)=>{

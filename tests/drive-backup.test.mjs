@@ -13,6 +13,16 @@ const large=structuredClone(data);large.paid_orders[0].instructions='🍰'.repea
 const fixed=structuredClone(data);fixed.paid_orders[0].items[0].selection_labels=[];fixed.paid_orders[0].items[0].flavor_contents=[{name:'Matcha',quantity:3}];
 assert.match(fulfillmentCsv(fixed),/3 × Matcha/);
 const fixedRows=await backupSheetRequests(fixed,sheets);assert.match(JSON.stringify(fixedRows.find(r=>r.updateCells?.range.sheetId===1)),/3 × Matcha/);
+const recent=data.generated_at,old=new Date(Date.parse(recent)-31*86400000).toISOString();
+const history=Array.from({length:200},(_,i)=>['earlier-'+i,recent,1,1,'checksum','h'.repeat(28000)]);
+history[0][1]=old;history[1][1]=old;history[198][1]=old;
+const incremental=await backupSheetRequests(completed,sheets,encoded,history);
+assert(JSON.stringify(incremental).length<65000);
+assert.deepEqual(incremental.filter(r=>r.deleteDimension).map(r=>r.deleteDimension.range).map(r=>[r.startIndex,r.endIndex]),[[203,204],[5,7]]);
+const historyWrites=incremental.flatMap(r=>r.updateCells?.range.sheetId===4?[r.updateCells]:[]);
+assert.deepEqual(historyWrites.map(r=>[r.range.startRowIndex,r.range.endRowIndex]),[[0,5],[202,202+encoded.length]]);
+assert.deepEqual(await decodeRecoveryRows(historyWrites[1].rows.map(r=>r.values.map(c=>c.userEnteredValue.stringValue??c.userEnteredValue.numberValue))),data);
+assert.equal((await backupSheetRequests(completed,sheets,encoded,history.concat(encoded))).filter(r=>r.updateCells?.range.sheetId===4).length,1);
 assert.equal(spreadsheetId('https://docs.google.com/spreadsheets/d/12345678901234567890/edit'),'12345678901234567890');assert.throws(()=>spreadsheetId('https://evil.test/a'));
 let calls=[];const client={info:()=>({configured:false}),write:async()=>{throw Error('network');}};await syncBackup(client,async(action,payload)=>{calls.push({action,payload});return action==='order_backup_begin'?{lease_token:'lease',revision:1,spreadsheet_id:'sheet',snapshot:data}:{};});assert.equal(calls.at(-1).payload.error,'network');
 globalThis.Deno={env:{get:()=>''}};assert.equal((await handle(new Request('https://backup.test',{method:'POST',headers:{'x-worker-token':'bad'},body:'{}'}))).status,401);

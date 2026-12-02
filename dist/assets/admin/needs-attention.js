@@ -1,11 +1,11 @@
 import {needsPaymentReview,isActiveFulfillment} from './refund-status.js';
+import {reviewSubmittedAt} from './order-dashboard.js';
 export function attentionItems({orders=[],email_status=[]},now=Date.now()){
  const items=[];
  for(const order of orders){
   if(needsPaymentReview(order)){
-   // This is order age, not elapsed time since a proof upload or a promised SLA.
-   const at=order.created_at,age=now-Date.parse(at);
-   if(Number.isFinite(age)&&age>=60*60*1000)items.push({kind:'payment',orderId:order.id,title:`Review payment · ${order.reference}`,detail:'Awaiting review; order placed over an hour ago.',at});
+   const at=reviewSubmittedAt(order),age=now-Date.parse(at);
+   if(Number.isFinite(age)&&age>=60*60*1000)items.push({kind:'payment',orderId:order.id,title:`Review payment · ${order.reference}`,detail:'Receipt waiting for review for over an hour.',at});
   }
   if(isActiveFulfillment(order)&&order.payment_status==='paid'&&order.method==='delivery'&&order.delivery_charge?.state==='quoted')items.push({kind:'delivery',orderId:order.id,title:`Delivery payment · ${order.reference}`,detail:'Quoted delivery fee has not been recorded as received.',at:order.updated_at||order.created_at});
  }
@@ -14,7 +14,7 @@ export function attentionItems({orders=[],email_status=[]},now=Date.now()){
 }
 export function renderAttention(state,{esc,dateTime}){
  const rows=state.scopedReads?state.reporting.attention.items:attentionItems(state),total=state.scopedReads?state.reporting.attention.total:rows.length;
- return `<section class="panel needs-attention"><div class="section-heading"><h2>Needs attention</h2><span class="badge">${total}</span></div><p class="help-text">Based on ${state.scopedReads?'all orders':'loaded orders'} and recent email notices. Highlights payment reviews for orders placed over an hour ago.</p>${rows.length?`<ul>${rows.slice(0,6).map(row=>`<li><div><strong>${esc(row.title)}</strong><p>${esc(row.detail)}</p>${row.at?`<small>${esc(dateTime(row.at))}</small>`:''}</div>${row.orderId?`<button class="button button-secondary" data-action="open-order" data-id="${esc(row.orderId)}">View order</button>`:''}</li>`).join('')}</ul>${total>6?'<p class="help-text">Showing the oldest six. Review Orders and Email delivery for the rest.</p>':''}`:'<p class="muted">No older payment reviews, quoted delivery balances or unresolved email errors in the records.</p>'}<div data-attention-calendar role="status">Checking calendar sync…</div></section>`;
+ return `<section class="panel needs-attention"><div class="section-heading"><h2>Needs attention</h2><span class="badge">${total}</span></div><p class="help-text">Based on ${state.scopedReads?'all orders':'loaded orders'} and recent email notices. Highlights receipts waiting for review for over an hour.</p>${rows.length?`<ul>${rows.slice(0,6).map(row=>`<li><div><strong>${esc(row.title)}</strong><p>${esc(row.detail)}</p>${row.at?`<small>${esc(dateTime(row.at))}</small>`:''}</div>${row.orderId?`<button class="button button-secondary" data-action="open-order" data-id="${esc(row.orderId)}">View order</button>`:''}</li>`).join('')}</ul>${total>6?'<p class="help-text">Showing the oldest six. Review Orders and Email delivery for the rest.</p>':''}`:'<p class="muted">No older payment reviews, quoted delivery balances or unresolved email errors in the records.</p>'}<div data-attention-calendar role="status">Checking calendar sync…</div></section>`;
 }
 export async function loadAttentionCalendar(root,{api,esc,dateTime}){
  const slot=root.querySelector('[data-attention-calendar]');if(!slot)return;

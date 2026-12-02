@@ -35,7 +35,7 @@ export default async function ({db,check,state}) {
     const contact=buyer(1),first=payload(contact,{items:[h.item(box,4)]});
     const saved=await api('create_order',first);
     assert.equal(saved.payment_status,'awaiting_payment');
-    assert.equal(await scalar("select payment_deadline-created_at=interval '15 minutes' from elio.orders where id=$1",[saved.id]),true);
+    assert.equal(await scalar("select payment_deadline-created_at=interval '30 minutes' from elio.orders where id=$1",[saved.id]),true);
     await create(contact,{fulfillment_date:otherDate});
     await create(contact);
     const fourth=payload(contact), before=await totals();
@@ -87,6 +87,19 @@ export default async function ({db,check,state}) {
     await h.action('cancel_order',edited,{reason:'Fixture cancellation'});
     await create(contact);await create(contact);
     await assert.rejects(create(contact),rateLimited);
+  })();
+
+  await check('Website proof is accepted near minute thirty and an overdue unpaid order releases its stock',async()=>{
+    const timely=await create(buyer(21)),late=await create(buyer(22));
+    await db.query("update elio.orders set created_at=now()-interval '29 minutes 50 seconds',payment_deadline=now()+interval '10 seconds' where id=$1",[timely.id]);
+    const before=await h.remaining(flavor,date);
+    assert.equal((await h.proof(timely)).payment_status,'under_review');
+    await db.query("update elio.orders set created_at=now()-interval '31 minutes',payment_deadline=now()-interval '1 minute' where id in ($1,$2)",[late.id,timely.id]);
+    await assert.rejects(h.proof(late),/deadline|expired|accept|awaiting/i);
+    await api('catalog');
+    assert.equal((await h.order(late.id)).fulfillment_status,'expired');
+    assert.equal((await h.order(timely.id)).payment_status,'under_review');
+    assert.equal(await h.remaining(flavor,date),before+3);
   })();
 
   await check('The rolling window opens precisely at ten minutes and Retry-After covers both contact keys',async()=>{

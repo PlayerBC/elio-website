@@ -47,7 +47,7 @@ Supabase Auth Site URL: `https://eliocheesecakes.com`. Allowed redirect URLs: `h
 
 ## Checkout and order references
 
-The shop defaults to Pickup and the earliest date with sufficient stock, including all saved basket lines. It supports custom and fixed boxes, delivery address/fee review, full manual payment, private receipt upload within 15 minutes, and staff approval. Proof storage is private; upload authorization is checked before storage and again at commit. Staff proof URLs expire after five minutes. Order emails distinguish awaiting payment from payment approved.
+A new basket starts with pickup and the earliest date with sufficient stock. A returning basket restores its selected date and method, rechecks stock, and asks the customer to resolve any availability issue before checkout. It supports custom and fixed boxes, delivery address/fee review, full manual payment, private receipt upload within 30 minutes, and staff approval. Proof storage is private; upload authorization is checked before storage and again at commit. Staff proof URLs expire after five minutes. Order emails distinguish awaiting payment from payment approved.
 
 The visible reference uses `ELIO-` plus six random characters from `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`. After five collisions it tries a longer length (up to nine), under the existing order transaction lock and unique reference index. Existing references remain unchanged. The separate UUID and 256-bit guest access token remain the authorization mechanism; references cannot view orders or upload proof.
 

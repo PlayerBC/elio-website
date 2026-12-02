@@ -21,6 +21,11 @@
     justify-self: start;
   }
 }
+.payment-review-receipt dl{display:flex;flex-wrap:wrap;gap:12px 32px;margin:12px 0;}
+.payment-review-receipt dt{font-size:.8rem;color:var(--muted);}
+.payment-review-receipt dd{margin:3px 0;font-weight:600;overflow-wrap:anywhere;}
+.payment-review-receipt .proof-image{display:block;width:auto;max-width:100%;max-height:50vh;object-fit:contain;margin:12px auto;}
+@media print{.payment-review-receipt{display:none;}}
 
 @media (max-width: 520px) {
   .orders-dashboard .filter-secondary {

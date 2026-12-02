@@ -111,7 +111,28 @@ function modal(title,html,onSubmit,feedback=null){
  };
 }
 $('#close-dialog').onclick=()=>{if(!busy)dialog.close();};dialog.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
-async function load(){const [c,ev,os]=await Promise.all([api('pos_catalog',{date:draft.fulfillment_date}),mode==='in_person'?api('pos_events',{include_deleted:showDeletedEvents}):events,api('pos_orders')]);const nextId=mode==='in_person'&&eventId&&ev.some(x=>x.id===eventId)?eventId:'',nextEvent=nextId?await api('pos_event_data',{event_id:nextId,date:today()}):null;catalog=c;events=ev;orders=os;eventId=nextId;event=nextEvent;}
+let historyPage=0,historySearch='',historyMore=false,historyLoading=false,historyError='',historyRequest=0;
+async function load(){
+ const [products,availableEvents]=await Promise.all([api('pos_catalog',{date:draft.fulfillment_date}),mode==='in_person'?api('pos_events',{include_deleted:showDeletedEvents}):events]);
+ const selected=mode==='in_person'&&eventId&&availableEvents.some(x=>x.id===eventId)?eventId:'';
+ const selectedEvent=selected?await api('pos_event_data',{event_id:selected,date:today()}):null;
+ catalog=products;events=availableEvents;eventId=selected;event=selectedEvent;
+}
+async function loadHistory(){
+ const request=++historyRequest,source=mode,id=eventId;
+ const current=()=>request===historyRequest&&host.isConnected&&view==='orders'&&mode===source&&eventId===id;
+ const paint=()=>{const box=$('#pos-history-results');if(box)box.innerHTML=historyResults();};
+ historyLoading=true;historyError='';paint();
+ try{
+  const page=await api('pos_orders',{page:historyPage,search:historySearch,order_source:source,event_id:id||null});
+  if(!current())return;
+  if(Array.isArray(page)){
+   const found=page.filter(o=>o.order_source===source&&(source!=='in_person'||!id||o.event_id===id)&&[o.reference,o.buyer?.name,o.event_name].some(value=>String(value||'').toLowerCase().includes(historySearch.toLowerCase())));
+   orders=found.slice(historyPage*25,(historyPage+1)*25);historyMore=found.length>(historyPage+1)*25;
+  }else{orders=page.orders;historyMore=page.has_more;}
+ }catch(error){if(current()){orders=[];historyMore=false;historyError=error.message||'Order history could not load.';}}
+ finally{if(current()){historyLoading=false;paint();}}
+}
 function render(){
  root.classList.toggle('cashier-screen',(immediateSale()||mode==='direct')&&view==='sale'&&!pending);
  root.classList.toggle('setup-screen',view==='setup');
@@ -274,12 +295,16 @@ function renderReceipt(o){
     ${button('view-sale',dirty||draft.items.length?'Return to basket':'New order','class="primary"')}</div></section>`;
 }
 function renderOrders(){
-  const rows=orders.filter(o=>o.order_source===mode&&(mode!=='in_person'||!eventId||o.event_id===eventId));
-  return `<section class="panel"><h2>Recent ${mode==='in_person'?'event sales':'direct orders'}</h2>
-    ${rows.length?`<ul class="pos-order-list">${rows.map(o=>`<li><div><strong>${esc(o.reference)}</strong><small>${esc(o.buyer?.name||o.event_name||'')}</small></div>
+  return `<section class="panel"><h2>Recent ${mode==='in_person'?'event sales':'direct orders'}</h2><form id="pos-history-search" class="row"><label>Find an order<input type="search" name="term" maxlength="150" value="${esc(historySearch)}" placeholder="Reference or customer name"></label><button type="submit">Search</button></form><div id="pos-history-results" aria-live="polite">${historyResults()}</div></section>`;
+}
+function historyResults(){
+  if(historyLoading)return '<p>Loading orders…</p>';
+  if(historyError)return `<p class="notice error">${esc(historyError)}</p>${button('history-retry','Try again')}`;
+  const rows=orders;
+  return `${rows.length?`<ul class="pos-order-list">${rows.map(o=>`<li><div><strong>${esc(o.reference)}</strong><small>${esc(o.buyer?.name||o.event_name||'')}</small></div>
     <div>${esc(readable(o.method))} · ${esc(o.fulfillment_date)}<small>${esc(readable(o.fulfillment_status))}</small></div>
     <div>${esc(o.gift?'Paid · Gift':readable(o.payment_status))}${o.refund_label?'<small>Refunded</small>':''}</div>
-    <strong>${money(o.total_cents)}</strong>${button('open-order','Open',`data-id="${esc(o.id)}" aria-label="Open ${esc(o.reference)}"`)}</li>`).join('')}</ul>`:'<p class="empty">No orders in this section.</p>'}</section>`;
+    <strong>${money(o.total_cents)}</strong>${button('open-order','Open',`data-id="${esc(o.id)}" aria-label="Open ${esc(o.reference)}"`)}</li>`).join('')}</ul>`:'<p class="empty">No matching orders.</p>'}${historyPage||historyMore?`<div class="row">${button('history-previous','Previous',historyPage?'':'disabled')}<span>Page ${historyPage+1}</span>${button('history-next','Next',historyMore?'':'disabled')}</div>`:''}`;
 }
 function renderSetup(){
  if(!event)return '<p class="notice">Choose or create an event first.</p>';
@@ -493,9 +518,12 @@ async function editOrder(id){const o=await api('get_order',{order_id:id});if(!ed
 function payOrder(o){let p={method:'cash',cash_received_cents:null,reference:''},request=null;const draw=()=>{modal('Record full payment',`<form><p><strong>${esc(o.reference)}</strong> · ${money(o.total_cents)} due</p>${paymentFields(p)}<button class="primary" type="submit">Record payment received</button></form>`,async f=>{request??={order_id:o.id,revision:o.revision,idempotency_key:uid(),payment:{method:f.get('payment_method'),cash_received_cents:cents(f.get('cash_received')||'0'),reference:String(f.get('payment_reference')||'')}};let saved;try{saved=await api('pos_pay_order',request);}catch(error){if(error.code==='P0001'||/^22|^23/.test(error.code||''))request=null;else{dialog.querySelectorAll('input,select').forEach(el=>el.disabled=true);}throw error;}dialog.close();showSaved(saved);await refreshAfterSave();});dialog.querySelector('[name=payment_method]').onchange=e=>{p.method=e.target.value;dialog.close();draw();};};draw();}
 function confirmDiscard(){return !(dirty||draft.items.length||editing)||confirm('Discard unsaved changes to this order?');}
 async function action(name,id){
- if(name.startsWith('mode-')){readDraft();if(mode===(name==='mode-person'?'in_person':'direct'))return;if(!confirmDiscard())return;mode=name==='mode-person'?'in_person':'direct';draft=newDraft();editing=null;dirty=false;receipt=null;resetFolds();mobileCheckout=false;view='sale';await load();render();return;}
- if(name.startsWith('view-')){readDraft();view=name.slice(5);if(view==='sale')mobileCheckout=false;if(view==='report')await loadReport();render();return;}
+ if(name.startsWith('mode-')){readDraft();if(mode===(name==='mode-person'?'in_person':'direct'))return;if(!confirmDiscard())return;mode=name==='mode-person'?'in_person':'direct';draft=newDraft();historyPage=0;historySearch='';editing=null;dirty=false;receipt=null;resetFolds();mobileCheckout=false;view='sale';await load();render();return;}
+ if(name.startsWith('view-')){readDraft();view=name.slice(5);if(view==='sale')mobileCheckout=false;if(view==='report')await loadReport();render();if(view==='orders')void loadHistory();return;}
  switch(name){
+ case 'history-next':if(historyMore){historyPage++;void loadHistory();}break;
+ case 'history-previous':if(historyPage){historyPage--;void loadHistory();}break;
+ case 'history-retry':void loadHistory();break;
  case 'show-cart':readDraft();mobileCheckout=true;render();window.scrollTo({top:0,behavior:'instant'});break;
  case 'back-to-items':readDraft();mobileCheckout=false;render();window.scrollTo({top:0,behavior:'instant'});break;
  case 'cash-exact':readDraft();draft.payment.cash_received_cents=estimated();render();break;
@@ -529,7 +557,7 @@ async function switchEvent(selector){
   const previous={catalog,events,event,eventId,orders,draft,report};
   const label=events.find(e=>e.id===nextId)?.name||'event',message=nextId?'Loading '+label+'…':'Clearing event…';
   const finish=progressControls(root,message,{after:$('.event-toolbar')});root.classList.add('pos-event-loading');clearTimeout(status.timer);$('#status').textContent=message;
-  try{eventId=nextId;draft=newDraft();await load();if(view==='report')await loadReport();render();status(event?event.name+' is ready.':'Choose an event to begin.');}
+  try{eventId=nextId;draft=newDraft();await load();if(view==='report')await loadReport();render();if(view==='orders'){historyPage=0;void loadHistory();}status(event?event.name+' is ready.':'Choose an event to begin.');}
   catch(error){({catalog,events,event,eventId,orders,draft,report}=previous);render();throw error;}
   finally{finish();root.classList.remove('pos-event-loading');if($('#status').textContent===message)status('');}
  });
@@ -555,10 +583,11 @@ function bind(){
  $('#event-select')?.addEventListener('change',e=>switchEvent(e.target));
  $('#report-date')?.addEventListener('change',e=>run(async()=>{reportDate=e.target.value;await loadReport();render();}));
 }
+scope.addEventListener('submit',e=>{if(e.target.id==='pos-history-search'){e.preventDefault();historySearch=e.target.elements.term.value.trim();historyPage=0;void loadHistory();}});
 scope.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b){e.preventDefault();run(()=>action(b.dataset.action,b.dataset.id));}});
 root.addEventListener('input',e=>{if(e.target.closest('#sale-form')&&e.target.name)dirty=true;});
 
-$('#refresh').onclick=()=>run(async()=>{if(pending){status('Finish or retry the pending request first.');return;}readDraft();await load();if(view==='report')await loadReport();if(view==='receipt'&&receipt)receipt=await api('get_order',{order_id:receipt.id});render();status('Stock and orders refreshed.');});
+$('#refresh').onclick=()=>run(async()=>{if(pending){status('Finish or retry the pending request first.');return;}readDraft();await load();if(view==='report')await loadReport();if(view==='receipt'&&receipt)receipt=await api('get_order',{order_id:receipt.id});render();if(view==='orders')void loadHistory();status('Refreshed.');});
 listen(window,'beforeunload',e=>{if(pending||dirty||draft.items.length||editing){e.preventDefault();e.returnValue='';}});
 listen(window,'offline',()=>status('Connection lost. Sales require internet.'));
 listen(window,'online',()=>status('Connection restored. Refresh to see current stock.'));

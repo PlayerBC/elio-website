@@ -56,7 +56,13 @@ export default async function({db,check,state}){
  })();
  await check('Pages, complete CSV data and global selection IDs preserve every order filter',async()=>{
   for(const f of [{},{task:'review'},{task:'today'},{task:'awaiting_payment'},{task:'awaiting_payment',upcoming:true},{search:prefix+'12'},{search:'scope-1@'},{search:'09000000001'},{search:'%'},{payment:'under_review'},{payment:'paid',fulfillment:'cancelled'},{fulfillment:'refunded'},{date:today,method:'delivery'},{refund:'yes'},{refund:'no',upcoming:true},{task:'today',search:'Scope buyer',method:'pickup'}]){
-   const expected=complete.orders.filter(o=>matchesOrderView(o,f.task||'all',today)&&(!f.search||`${o.reference} ${o.buyer?.name||''} ${o.buyer?.email||''} ${o.buyer?.phone||''}`.toLowerCase().includes(f.search.toLowerCase()))&&(!f.payment||(f.payment==='under_review'?needsPaymentReview(o):o.payment_status===f.payment))&&matchesFulfillmentStatus(o,f.fulfillment)&&(!f.date||o.fulfillment_date===f.date)&&(!f.method||o.method===f.method)&&(!f.refund||Boolean(o.refund_label)===(f.refund==='yes'))&&(!f.upcoming||isUpcomingOrder(o))).sort((a,b)=>(f.upcoming?ordinal(a.fulfillment_date,b.fulfillment_date):0)||newestFirst(a,b));
+   const expected=complete.orders.filter(o=>matchesOrderView(o,f.task||'all',today)&&(!f.search||`${o.reference} ${o.buyer?.name||''} ${o.buyer?.email||''} ${o.buyer?.phone||''}`.toLowerCase().includes(f.search.toLowerCase()))&&(!f.payment||(f.payment==='under_review'?needsPaymentReview(o):o.payment_status===f.payment))&&matchesFulfillmentStatus(o,f.fulfillment)&&(!f.date||o.fulfillment_date===f.date)&&(!f.method||o.method===f.method)&&(!f.refund||Boolean(o.refund_label)===(f.refund==='yes'))&&(!f.upcoming||isUpcomingOrder(o))).sort((a,b)=>{
+     if(f.task==='review'||f.payment==='under_review'){
+       const received=o=>o.review_submitted_at||o.history?.filter(h=>h.action==='proof_submitted').at(-1)?.at||o.created_at;
+       const byReceipt=ordinal(timestampMicros(received(a)),timestampMicros(received(b)));if(byReceipt)return byReceipt;
+     }
+     return (f.upcoming?ordinal(a.fulfillment_date,b.fulfillment_date):0)||newestFirst(a,b);
+   });
    const ids=[];for(let page=0;page<Math.max(1,Math.ceil(expected.length/17));page++){const result=await api('admin_order_page',{...f,page,limit:17});assert.equal(result.total,expected.length);assert(result.orders.length<=17);ids.push(...result.orders.map(o=>o.id));}
    assert.deepEqual(ids,expected.map(o=>o.id),JSON.stringify(f));assert.deepEqual((await api('admin_order_ids',f)).ids,ids);assert.deepEqual((await api('admin_order_export',f)).orders.map(o=>o.id),ids);
   }

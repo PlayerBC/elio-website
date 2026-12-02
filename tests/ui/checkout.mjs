@@ -40,7 +40,19 @@ try{
   await page.getByRole('spinbutton',{name:'Quantity',exact:true}).waitFor();
   assert.equal(await page.locator('#product-quantity').evaluate(el=>el.labels?.[0]?.control===el),true,'quantity label remains associated after stepper enhancement');
   await page.locator('#add-to-cart').click();
-  if(method==='delivery')await page.locator('[data-method=delivery]').click();
+  if(method==='delivery'){
+   const later=await h.day(6);await h.inventory({id:flavor},later,100);
+   await page.locator('#fulfillment-date').click();const day=page.locator('[data-customer-date="'+later+'"]');
+   if(!await day.count())await page.locator('[data-customer-month="1"]').click();await day.click();await page.locator('[data-method=delivery]').click();
+   const saved=()=>page.evaluate(()=>JSON.parse(sessionStorage.getItem('elio-checkout-v1')));
+   await page.reload();await page.locator('#product-grid [data-product]').first().waitFor();
+   assert.equal((await saved()).fulfillment_date,later);assert.equal((await saved()).method,'delivery');assert.equal(await page.locator('[data-method=delivery]').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('#checkout-button').isEnabled(),true);
+   await db.query('update elio.inventory set available=false where product_id=$1 and date=$2',[flavor,later]);
+   await page.reload();await page.locator('#product-grid [data-product]').first().waitFor();
+   assert.equal((await saved()).fulfillment_date,later);assert.equal((await saved()).method,'delivery');assert(await page.locator('#checkout-button').isDisabled());await page.locator('#fulfillment-notice:visible').waitFor();
+   await page.locator('#fulfillment-date').click();const original=page.locator('[data-customer-date="'+fixture.date+'"]');
+   if(!await original.count())await page.locator('[data-customer-month="-1"]').click();await original.click();
+  }
   await page.locator('#checkout-button').click();const form=page.locator('#checkout-form');
   await form.locator('[name=buyer_name]').fill('QA customer');await form.locator('[name=buyer_email]').fill(guest?'checkout-guest@example.test':'customer@example.test');await form.locator('[name=buyer_phone]').fill('09170000000');await form.locator('[name=social_platform]').selectOption('na');assert.equal(await form.locator('[name=social_username]').inputValue(),'N/A');
   if(width===390){await page.waitForTimeout(200);assert.equal(await page.locator('#checkout-newsletter').isVisible(),false);}
@@ -51,14 +63,14 @@ try{
    const email=guest?'checkout-guest@example.test':'customer@example.test';assert.equal(await h.scalar("select status from elio.newsletter_subscribers where email=$1",[email]),'subscribed');
    assert.equal(await h.scalar("select count(*)::int from elio.newsletter_outbox where to_email=$1 and event_type='newsletter_welcome'",[email]),1);
    await page.screenshot({path:join(out,'newsletter-'+width+'.png'),fullPage:true});
-   if(guest){await page.reload();await page.locator('#checkout-button').click();await page.waitForTimeout(150);assert.equal(await page.locator('#checkout-newsletter').isVisible(),false);const stored=await page.evaluate(()=>localStorage.getItem('elio-newsletter-joined-emails-v1'));assert(stored&&!stored.includes(email));}
+   if(guest){assert.equal(await form.locator('a[href*="account.html"]').count(),1);await form.locator('#checkout-signin').click();await page.waitForURL('**/account.html?next=order.html');await page.goto(origin+'/order.html');await page.locator('#checkout-button').click();await page.waitForTimeout(150);assert.equal(await page.locator('#checkout-newsletter').isVisible(),false);const stored=await page.evaluate(()=>localStorage.getItem('elio-newsletter-joined-emails-v1'));assert(stored&&!stored.includes(email));}
   }
-  if(method==='delivery'){await form.locator('[name=recipient_name]').fill('QA recipient');await form.locator('[name=recipient_phone]').fill('09170000001');await form.locator('[name=locality]').selectOption('QA City');await form.locator('[name=line1]').fill('Test address only');}
+  if(method==='delivery'){await form.locator('#copy-buyer-recipient').click();assert.equal(await form.locator('[name=recipient_name]').inputValue(),'QA customer');assert.equal(await form.locator('[name=recipient_phone]').inputValue(),'09170000000');await form.locator('[name=recipient_name]').fill('QA recipient');await form.locator('[name=recipient_phone]').fill('09170000001');await form.locator('[name=locality]').selectOption('QA City');await form.locator('[name=line1]').fill('Test address only');}
   if(!guest){assert.equal(await form.locator('[name=promo_code]').inputValue(),'CHECKOUT10');assert(!new URL(page.url()).hash.includes('voucher='));await page.locator('#apply-promo').click();await page.locator('#promo-status').filter({hasText:'applied'}).waitFor();}
   await page.locator('#review-order').click();await page.locator('#place-order').waitFor();
   const review=page.locator('#checkout-dialog');
   assert.equal(await review.evaluate(el=>el.scrollTop),0);assert.equal(await page.evaluate(()=>document.activeElement.id),'checkout-title');
-  assert.equal(await review.locator('.review-payment li').count(),2);assert.match(await review.locator('.review-payment').innerText(),/Pay in full/);assert.match(await review.locator('.review-payment').innerText(),/15 minutes/);assert.match(await review.locator('.review-payment').innerText(),/confirmed after payment approval/);
+  assert.equal(await review.locator('.review-payment li').count(),2);assert.match(await review.locator('.review-payment').innerText(),/Pay in full/);assert.match(await review.locator('.review-payment').innerText(),/30 minutes/);assert.match(await review.locator('.review-payment').innerText(),/confirmed after payment approval/);
   if(method==='delivery'){assert.match(await review.locator('.review-window').innerText(),/8:30 AM – 5 PM/);assert.match(await review.locator('.review-window').innerText(),/cannot be selected or guaranteed/);}
   else if(pickupHours)assert.match(await review.locator('.review-window').innerText(),/11:30 AM – 7 PM/);else assert.equal(await review.locator('.review-window').count(),0);
   for(const checkWidth of [320,390,768,1440]){await page.setViewportSize({width:checkWidth,height:1000});assert(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1));}
@@ -70,7 +82,7 @@ try{
   if(width===1440)assert.equal(calls.filter(a=>a==='create_order').length,2);
   assert.equal(created.total_cents,10000-(guest?0:1000)+(method==='delivery'?3000:0));assert.equal(await h.remaining({id:flavor},fixture.date),97);
   assert.equal(created[method==='delivery'?'delivery_window':'pickup_hours'],method==='delivery'?deliveryHours:pickupHours);
-  assert(Math.abs(Date.parse(created.payment_deadline)-Date.parse(created.created_at)-15*60000)<1000);
+  assert(Math.abs(Date.parse(created.payment_deadline)-Date.parse(created.created_at)-30*60000)<1000);
   for(const label of ['GCash','BDO','East West'])assert(await page.getByText(label,{exact:true}).count()>0);
   const bytes=await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=360;c.height=140;const x=c.getContext('2d');x.fillStyle='white';x.fillRect(0,0,360,140);x.fillStyle='black';x.font='24px Arial';x.fillText('QA PAYMENT RECEIPT',10,60);return [...new Uint8Array(await(await new Promise(r=>c.toBlob(r,'image/png'))).arrayBuffer())];});
   await page.locator('[name=proof]').setInputFiles({name:'receipt.png',mimeType:'image/png',buffer:Buffer.from(bytes)});await page.getByRole('button',{name:'Submit payment proof',exact:true}).click();await page.getByRole('heading',{name:'Your payment is under review'}).waitFor();

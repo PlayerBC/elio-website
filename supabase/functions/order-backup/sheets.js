@@ -21,18 +21,41 @@ export async function backupSheetRequests(snapshot,sheets,previous=[],history=[]
  {name:'Recovery',note:'Structured order and affiliate recovery. Active payment proofs are in the linked private ZIP archive.',headers:['Snapshot','Generated UTC','Part','Parts','SHA-256','JSON data'],money:[],rows:current}];
  // Keep earlier snapshots for thirty days. A failed atomic request changes no
  // sheet. Corrupt current data is not promoted to recovery history.
- const cutoff=Date.parse(snapshot.generated_at)-30*86400000;let past=history.filter(r=>Date.parse(r[1])>=cutoff);
- if(previous.length){try{await decodeRecoveryRows(previous);if(previous[0][0]!==current[0][0]&&Date.parse(previous[0][1])>=cutoff&&!past.some(r=>r[0]===previous[0][0]))past.push(...previous);}catch{}}
- sheetDefs.push({name:'History',note:'Earlier successful snapshots retained for 30 days. Each includes paid-order history at that time.',headers:['Snapshot','Generated UTC','Part','Parts','SHA-256','JSON data'],money:[],rows:past});
+ const cutoff=Date.parse(snapshot.generated_at)-30*86400000,expired=[];
+ let retained=0,alreadySaved=false;
+ // History only needs its ID and timestamp columns. Leave retained recovery
+ // bytes in place, including any rows whose timestamps need manual inspection.
+ for(let i=0;i<history.length;i++){
+  const row=history[i],index=i+5;
+  if(Date.parse(row[1])<cutoff){
+   const last=expired.at(-1);
+   if(last?.endIndex===index)last.endIndex++;else expired.push({startIndex:index,endIndex:index+1});
+  }else{
+   retained++;
+   if(previous.length&&row[0]===previous[0][0])alreadySaved=true;
+  }
+ }
+ let additions=[];
+ if(previous.length&&!alreadySaved&&previous[0][0]!==current[0][0]&&Date.parse(previous[0][1])>=cutoff){
+  await decodeRecoveryRows(previous);
+  additions=previous;
+ }
+ sheetDefs.push({name:'History',note:'Earlier successful snapshots retained for 30 days. Each includes paid-order history at that time.',headers:['Snapshot','Generated UTC','Part','Parts','SHA-256','JSON data'],money:[],rows:additions});
  const requests=[{updateSpreadsheetProperties:{properties:{timeZone:'Asia/Manila'},fields:'timeZone'}}];
  for(const def of sheetDefs){
   const sheet=sheets.find(s=>s.properties?.title===def.name);if(!sheet)throw Error('Backup sheet tab missing: '+def.name);
   if(def.rows.length>39995)throw Error('Backup too large for one spreadsheet.');
   const sheetId=sheet.properties.sheetId,columns=def.headers.length,values=[['ELIO · '+def.name],['Snapshot '+snapshot.generated_at], [def.note],[snapshot.proof_archive?'Payment proofs ('+snapshot.proof_archive.proof_count+')':''],def.headers,...def.rows];
-  const rowCount=Math.max(sheet.properties.gridProperties?.rowCount||0,values.length,6),columnCount=Math.max(sheet.properties.gridProperties?.columnCount||0,columns);
+  const isHistory=def.name==='History',lastRow=values.length+(isHistory?retained:0);
+  if(isHistory)for(const range of expired.slice().reverse())requests.push({deleteDimension:{range:{sheetId,dimension:'ROWS',...range}}});
+  const rowCount=Math.max(sheet.properties.gridProperties?.rowCount||0,lastRow,6),columnCount=Math.max(sheet.properties.gridProperties?.columnCount||0,columns);
   requests.push({updateSheetProperties:{properties:{sheetId,gridProperties:{rowCount,columnCount,frozenRowCount:5,frozenColumnCount:1}},fields:'gridProperties'}});
-  requests.push({updateCells:{range:{sheetId,startRowIndex:0,endRowIndex:rowCount,startColumnIndex:0,endColumnIndex:columnCount},rows:values.map(row=>({values:row.map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v??'')}}))})),fields:'userEnteredValue'}});
-  requests.push({repeatCell:{range:{sheetId,startRowIndex:0,endRowIndex:values.length,startColumnIndex:0,endColumnIndex:columns},cell:{userEnteredFormat:{textFormat:{fontFamily:'Arial',fontSize:11},verticalAlignment:'TOP',wrapStrategy:def.name==='Recovery'||def.name==='History'?'CLIP':'WRAP'}},fields:'userEnteredFormat'}});
+  const cells=(rows,startRowIndex,endRowIndex)=>({updateCells:{range:{sheetId,startRowIndex,endRowIndex,startColumnIndex:0,endColumnIndex:columnCount},rows:rows.map(row=>({values:row.map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:String(v??'')}}))})),fields:'userEnteredValue'}});
+  if(isHistory&&retained){
+   requests.push(cells(values.slice(0,5),0,5));
+   if(additions.length)requests.push(cells(additions,5+retained,lastRow));
+  }else requests.push(cells(values,0,isHistory?lastRow:rowCount));
+  requests.push({repeatCell:{range:{sheetId,startRowIndex:0,endRowIndex:lastRow,startColumnIndex:0,endColumnIndex:columns},cell:{userEnteredFormat:{textFormat:{fontFamily:'Arial',fontSize:11},verticalAlignment:'TOP',wrapStrategy:def.name==='Recovery'||isHistory?'CLIP':'WRAP'}},fields:'userEnteredFormat'}});
   requests.push({repeatCell:{range:{sheetId,startRowIndex:4,endRowIndex:5,startColumnIndex:0,endColumnIndex:columns},cell:{userEnteredFormat:{textFormat:{fontFamily:'Arial',fontSize:11,bold:true},backgroundColor:{red:.94,green:.94,blue:.94},wrapStrategy:'WRAP'}},fields:'userEnteredFormat'}});
   requests.push({updateDimensionProperties:{range:{sheetId,dimension:'COLUMNS',startIndex:0,endIndex:columns},properties:{pixelSize:170},fields:'pixelSize'}});
   requests.push({updateDimensionProperties:{range:{sheetId,dimension:'ROWS',startIndex:0,endIndex:5},properties:{pixelSize:40},fields:'pixelSize'}});
@@ -40,10 +63,10 @@ export async function backupSheetRequests(snapshot,sheets,previous=[],history=[]
   // across the frozen reference column.
   requests.push({repeatCell:{range:{sheetId,startRowIndex:0,endRowIndex:3,startColumnIndex:0,endColumnIndex:columns},cell:{userEnteredFormat:{wrapStrategy:'OVERFLOW_CELL'}},fields:'userEnteredFormat.wrapStrategy'}});
   requests.push({repeatCell:{range:{sheetId,startRowIndex:0,endRowIndex:1,startColumnIndex:0,endColumnIndex:1},cell:{userEnteredFormat:{textFormat:{fontFamily:'Arial',fontSize:14,bold:true}}},fields:'userEnteredFormat.textFormat'}});
-  if(def.rows.length)requests.push({updateDimensionProperties:{range:{sheetId,dimension:'ROWS',startIndex:5,endIndex:values.length},properties:{pixelSize:def.name==='Recovery'||def.name==='History'?24:84},fields:'pixelSize'}});
+  if(def.rows.length)requests.push({updateDimensionProperties:{range:{sheetId,dimension:'ROWS',startIndex:isHistory?5+retained:5,endIndex:lastRow},properties:{pixelSize:def.name==='Recovery'||isHistory?24:84},fields:'pixelSize'}});
   if(snapshot.proof_archive)requests.push({repeatCell:{range:{sheetId,startRowIndex:3,endRowIndex:4,startColumnIndex:0,endColumnIndex:1},cell:{userEnteredFormat:{textFormat:{link:{uri:'https://drive.google.com/file/d/'+snapshot.proof_archive.file_id+'/view'}}}},fields:'userEnteredFormat.textFormat.link'}});
   for(const col of def.money)if(def.rows.length)requests.push({repeatCell:{range:{sheetId,startRowIndex:5,endRowIndex:values.length,startColumnIndex:col,endColumnIndex:col+1},cell:{userEnteredFormat:{numberFormat:{type:'CURRENCY',pattern:'"₱"#,##0.00'}}},fields:'userEnteredFormat.numberFormat'}});
-  requests.push({setBasicFilter:{filter:{range:{sheetId,startRowIndex:4,endRowIndex:Math.max(values.length,6),startColumnIndex:0,endColumnIndex:columns}}}});
+  requests.push({setBasicFilter:{filter:{range:{sheetId,startRowIndex:4,endRowIndex:Math.max(lastRow,6),startColumnIndex:0,endColumnIndex:columns}}}});
  }
  if(new TextEncoder().encode(JSON.stringify(requests)).length>5_000_000)throw Error('Backup too large for one spreadsheet request.');return requests;
 }

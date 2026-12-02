@@ -61,7 +61,7 @@ export function createGoogleSheets({getEnv=env,request=fetch,now=()=>Date.now(),
    const started=now();const guard=async()=>{if(now()-started>150000)throw new BackupError('timeout');await checkpoint();};
    if(archiveIds.length!==2||new Set(archiveIds).size!==2)throw new BackupError('configuration');archiveIds.forEach(spreadsheetId);
    const meta=await call(id);
-   const ranges='/values:batchGet?ranges=Recovery!A6:F40005&ranges=History!A6:F40005&valueRenderOption=UNFORMATTED_VALUE';
+   const ranges='/values:batchGet?ranges=Recovery!A6:F40005&ranges=History!A6:B&valueRenderOption=UNFORMATTED_VALUE';
    const previous=await call(id,'GET',undefined,ranges);
    let earlier:any=null;const previousRows=previous.valueRanges?.[0]?.values||[];
    if(previousRows.length){try{earlier=await decodeRecoveryRows(previousRows);}catch{throw new BackupError('readback');}}
@@ -83,11 +83,12 @@ export function createGoogleSheets({getEnv=env,request=fetch,now=()=>Date.now(),
    const streamed=proofArchiveStream(snapshot,download,{checkpoint:guard});
    await uploadResumable({id:target,stream:streamed.stream,request,authorization:async()=>`Bearer ${await token()}`,checkpoint:guard});
    const archive=streamed.result,stored=await driveFile(target);if(stored.sha256Checksum!==archive.sha256||Number(stored.size)!==archive.bytes||!stored.headRevisionId)throw new BackupError('readback');
-   await guard();await revision(target,stored.headRevisionId);
    const retired=retained[target];retained[target]=stored.headRevisionId;
    snapshot={...archive.snapshot,proof_archive:{format_version:2,file_id:target,revision_id:stored.headRevisionId,sha256:archive.sha256,bytes:archive.bytes,proof_count:archive.proof_count,part_count:archive.part_count,generated_at:snapshot.generated_at}};
    let requests;
    try{requests=await backupSheetRequests(snapshot,meta.sheets||[],previous.valueRanges?.[0]?.values||[],previous.valueRanges?.[1]?.values||[]);}catch(e){throw new BackupError(e instanceof Error && e.message.includes('too large')?'too_large':'configuration');}
+   // An invalid or oversized sheet batch must never consume a permanent pin.
+   await guard();await revision(target,stored.headRevisionId);
    await guard();const result=await call(id,'POST',{requests});
    if(result.spreadsheetId!==id||!Array.isArray(result.replies)||result.replies.length!==requests.length)throw new BackupError('network');
    const readback=await call(id,'GET',undefined,'/values/Recovery!A6:F40005?valueRenderOption=UNFORMATTED_VALUE');

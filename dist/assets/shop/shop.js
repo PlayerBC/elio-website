@@ -350,7 +350,7 @@ function openCheckout(){
   if(checkoutRoutes.navigating)return;
   if(checkoutRoutes.step==='review'&&!checkoutRoutes.restoring){checkoutRoutes.back();return;}
   const dialog=$('#checkout-dialog'),s=catalog.settings;
-  const dateIssue=customerDateIssue(state.fulfillment_date,s,state.method,new Date(),sameDayEligible());
+  const dateIssue=customerDateIssue(state.fulfillment_date,s,state.method,new Date(),sameDayEligible())||issues()[0];
   if(!state.fulfillment_date||dateIssue){quickCart.close({restoreFocus:false});if(dialog.open)checkoutRoutes.close();toast(dateIssue||'Choose a fulfillment date to continue.','danger');$('#fulfillment-date')?.focus();return;}
   checkoutReturn=quickCart.close({restoreFocus:false})||checkoutReturn;
   if(!state.buyer.email&&session?.user?.email)state.buyer.email=session.user.email;

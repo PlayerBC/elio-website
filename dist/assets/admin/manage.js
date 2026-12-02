@@ -1175,7 +1175,7 @@ async function onAction(button) {
     case 'quick-order': await quickOrderAction(id,button.dataset.intent);break;
     case 'open-order': await openOrder(id); break;
     case 'back-order': if(await canLeaveOrderEditor())renderOrderDialog(); break;
-    case 'retry-review-receipt': await loadReviewReceipt($('#review-receipt'),activeOrder);break;
+    case 'retry-review-receipt': await loadReviewReceipt(button.closest('#review-receipt,#proof-viewer'),activeOrder);break;
     case 'next-payment-review': await openNextPaymentReview(button);break;
     case 'payment-approve': orderActionDialog('approve_payment'); break;
     case 'payment-reject': orderActionDialog('reject_payment'); break;
@@ -1192,13 +1192,8 @@ async function onAction(button) {
       await updateActive('set_fulfillment', orderMutationPayload({ status })); break;
     }
     case 'view-proof': {
-      button.disabled = true;
-      try {
-        const response = await api('proof_url', { order_id: activeOrder.id });
-        const url = typeof response === 'string' ? response : response.url;
-        if (!/^https:\/\//.test(url || '')) throw new Error('The proof service did not return a valid private viewing link.');
-        $('#proof-viewer').innerHTML = `<div style="margin-top:14px"><img class="proof-image" src="${esc(url)}" alt="Submitted payment proof" referrerpolicy="no-referrer"><p class="proof-note">Private viewing link expires in five minutes. Refresh this view if the image no longer loads.</p></div>`;
-      } finally { button.disabled = false; }
+      button.disabled=true;
+      try{await loadReviewReceipt($('#proof-viewer'),activeOrder);}finally{if(button.isConnected)button.disabled=false;}
       break;
     }
     case 'retry-pos': $('#pos-manager')?.remove();render();break;

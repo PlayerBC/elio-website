@@ -35,10 +35,14 @@ async function make(width=1440){
   if(action==='quote'){if(data.expiredPromo&&payload.promo_code)return fail({message:'This code has expired.',code:'P0001'});const discount=payload.promo_code?data.discount:0;return ok({...data.order,discount_cents:discount,total_cents:105000-discount,promo_snapshot:payload.promo_code?{code:payload.promo_code}:null});}
   if(action==='save_inventory'){if(data.mutationError)return fail(data.mutationError);for(const row of payload.rows){const old=data.inventory.find(i=>i.product_id===row.product_id&&i.date===row.date);if(old&&row.capacity<old.reserved)return fail({message:'Stock is reserved by another order.',code:'P0001'});if(old)Object.assign(old,row,{configured:true});else data.inventory.push({...row,remaining:row.capacity,reserved:0,configured:true});}return ok(data.inventory);}
   if(action==='preview_edit_order')return ok({...data.order,...payload.changes});
-  if(action==='approve_payment'||action==='edit_order'){
-   if(data.mutationError)return fail(data.mutationError);assert(payload.idempotency_key);if(payload.revision!==data.order.revision)return fail({code:'P0001',message:'Order changed. Reload and review.'});
-   if(action==='approve_payment')Object.assign(data.order,{payment_status:'paid',fulfillment_status:'confirmed',paid_amount_cents:data.order.total_cents});else Object.assign(data.order,payload.changes);
-   data.order.revision++;if(data.failAfterMutation)data.bootstrapError={message:'Connection interrupted',status:503};return ok(data.order);
+  if(['approve_payment','reject_payment','edit_order'].includes(action)){
+   if(data.mutationError)return fail(data.mutationError);
+   const order=[data.order,data.otherOrder,...(data.extraOrders||[])].find(o=>o.id===payload.order_id);
+   assert(payload.idempotency_key);if(payload.revision!==order.revision)return fail({code:'P0001',message:'Order changed. Reload and review.'});
+   if(action==='approve_payment')Object.assign(order,{payment_status:'paid',fulfillment_status:'confirmed',paid_amount_cents:order.total_cents});
+   else if(action==='reject_payment'){assert(payload.reason.trim());Object.assign(order,{payment_status:'rejected',fulfillment_status:'cancelled'});}
+   else Object.assign(order,payload.changes);
+   order.revision++;if(data.failAfterMutation)data.bootstrapError={message:'Connection interrupted',status:503};return ok(order);
   }
   if(action==='newsletter_settings')return ok({enabled:false,own_status:'unsubscribed'});
   if(action==='faqs')return ok({content:[]});
@@ -144,6 +148,28 @@ try{
   await quick(page,'order2').click();data.otherOrder.fulfillment_status='completed';const mutations=data.calls.filter(c=>c.action==='set_fulfillment').length;await page.locator('#order-quick-panel [data-intent=progress]').click();await page.locator('#print-order').waitFor();assert.equal(await page.locator('.site-dialog').count(),0);assert.equal(data.calls.filter(c=>c.action==='set_fulfillment').length,mutations);await page.locator('#dialog-close').click();
   await quick(page,'order1').click();const release=hold(data,'get_order');await page.locator('#order-quick-panel [data-intent=progress]').click();await page.getByRole('heading',{name:'Opening order',exact:true}).waitFor();await page.locator('#dialog-close').click();release();await page.waitForTimeout(50);assert.equal(await page.locator('#admin-dialog').evaluate(el=>el.open),false);assert.equal(await page.locator('.site-dialog').count(),0);assert.equal(data.calls.filter(c=>c.action==='set_fulfillment').length,mutations);
   await page.screenshot({path:join(out,'orders-'+width+'.png'),fullPage:true});await finish(t,'AD05–07 task memory, keyboard/print selection, private proof, explicit payment/progress, closed/refunded rows, stale order and closed-dialog request '+width);
+ }
+ {
+  const t=await make(390),{page,data}=t;seed(data);
+  const older=new Date(Date.now()-75*60000).toISOString(),recent=new Date(Date.now()-5*60000).toISOString();
+  Object.assign(data.otherOrder,{payment_status:'under_review',fulfillment_status:'pending_confirmation',proof_path:'older-receipt',review_submitted_at:older,payment_reference:'OLDER-RECEIPT'});
+  data.extraOrders.push({...structuredClone(data.otherOrder),id:'newer',reference:'ELIO-NEWER',review_submitted_at:recent,payment_reference:'NEWER-RECEIPT'});
+  await admin(t);await view(page,'orders');await quick(page,'order1').click();
+  await page.locator('#order-quick-panel [data-intent=approve]').click();
+  await page.locator('[data-form=order-action] [type=submit]').click();
+  await page.getByRole('button',{name:'Review next receipt'}).click();
+  await page.getByText('OLDER-RECEIPT',{exact:true}).waitFor();
+  assert.equal(data.otherOrder.payment_status,'under_review');
+  await page.getByRole('button',{name:'Reject payment…',exact:true}).click();
+  const reject=page.locator('[data-operation=reject_payment]');
+  assert.equal(await reject.locator('textarea').evaluate(field=>field.checkValidity()),false);
+  await reject.locator('textarea').fill('Receipt amount did not match');
+  await reject.locator('[type=submit]').click();
+  await page.getByRole('button',{name:'Review next receipt'}).click();
+  await page.getByText('NEWER-RECEIPT',{exact:true}).waitFor();
+  assert.equal(data.otherOrder.payment_status,'rejected');
+  assert.equal(data.extraOrders.find(o=>o.id==='newer').payment_status,'under_review');
+  await finish(t,'Mobile review opens the oldest remaining proof after each explicit approval or rejection');
  }
  {
   const t=await make(390),{page,data}=t;seed(data);

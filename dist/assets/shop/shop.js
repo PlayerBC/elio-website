@@ -1,4 +1,5 @@
 import {acceptsReceipt} from './receipt-refresh.js';
+import {orderClock,paymentCountdownMarkup,mountPaymentCountdown} from './payment-countdown.js';
 import {temporaryOrderReadFailure} from '../admin/account-return.js';
 import {basketLineKey,mergeBasketItems,basketIncreaseLimit,flavorPickerLimit,productDrafts} from './basket-interactions.js';
 import {productNavigation} from './product-navigation.js';
@@ -11,7 +12,7 @@ import {mountQuickCart} from './quick-cart.js?v=1';
 import {responsiveImage, responsiveImageProps} from '../responsive-images.js?v=card-props-1';
 import {checkoutFailure} from './checkout-recovery.js';
 import {reviewWindow,reviewPayment} from './checkout-review.js';
-import {bindReceiptUpload,receiptProgress} from './receipt-progress.js';
+import {bindReceiptUpload,receiptProgress} from './receipt-progress.js?v=payment-deadline-1';
 import {mountCheckoutNewsletter} from './checkout-newsletter.js';
 import {orderEmailMarkup,bindOrderEmail} from './order-email.js?v=order-email-layout-1';
 import {deliveryReceiptSection,bindDeliveryReceipt} from './delivery-receipt.js';
@@ -40,6 +41,10 @@ if(typeof state.fulfillment_date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(state.f
 let catalog={products:[],categories:[],settings:{},zones:[],inventory:[]},category='all',query='',session=null,quote=null,busy=false,refreshTimer=null,customerCalendar=null;
 let removedBasketItem=null,undoTimer=null;
 let orderReadId=0,orderRefreshing=false,displayedOrder=null,scheduleReceipt=null;
+function clearOrderView(){
+  displayedOrder?.stopCountdown?.();
+  displayedOrder=null;scheduleReceipt=null;
+}
 const orderAccessKey=()=>{const p=new URLSearchParams(location.hash.slice(1));return JSON.stringify([p.get('order'),p.get('token'),session?.user?.id||'']);};
 let promoRequest=0,promoPending=false,promoQuote=null,promoKey='',promoMessage='',promoTone='';
 let draftStorage;try{draftStorage=window.sessionStorage;}catch{}
@@ -132,7 +137,7 @@ async function renderShop(){
   if(new URLSearchParams(location.hash.slice(1)).get('order'))return;
   unmountBoxGrid();
   quickCart.close({restoreFocus:false});
-  orderReadId++;orderRefreshing=false;displayedOrder=null;scheduleReceipt=null;
+  orderReadId++;orderRefreshing=false;clearOrderView();
   clearTimeout(refreshTimer);customerCalendar?.destroy();customerCalendar=null;
   document.body.classList.remove('viewing-order');
   app.innerHTML=`${catalog.settings.paused?'<div class="notice" role="status">'+esc(catalog.settings.pause_message||'We’re temporarily pausing new orders. Please check back soon.')+'</div>':''}
@@ -426,25 +431,41 @@ function renderReview(){
 }
 async function renderOrder(provided=null){
   if(!provided&&busy&&$('#proof-form')?.getAttribute('aria-busy')==='true'&&$('#proof-form').dataset.orderId===new URLSearchParams(location.hash.slice(1)).get('order'))return;
-  clearTimeout(refreshTimer);customerCalendar?.destroy();customerCalendar=null;const params=new URLSearchParams(location.hash.slice(1)),id=params.get('order'),token=params.get('token');document.body.classList.add('viewing-order');
+  customerCalendar?.destroy();customerCalendar=null;const params=new URLSearchParams(location.hash.slice(1)),id=params.get('order'),token=params.get('token');document.body.classList.add('viewing-order');
   if(!id)return renderShop();
   unmountBoxGrid();
   quickCart.close({restoreFocus:false});
   if(!configured){app.innerHTML='<div class="panel empty-state"><h1>Order access needs backend setup</h1><p>Your order link will work once the configured shop services are connected.</p><a href="order.html" class="button-secondary">Back to shop</a></div>';return}
   const accessKey=orderAccessKey();if(!provided&&orderRefreshing&&displayedOrder?.key===accessKey)return;
+  clearTimeout(refreshTimer);
   const request=++orderReadId,isCurrent=()=>request===orderReadId&&accessKey===orderAccessKey();
   const previousOrder=displayedOrder,previousForm=$('#proof-form');
   const preserveDetails=previousOrder?.key===accessKey&&previousOrder.order.id===id&&!!$('#refresh-order');
-  const preserve=previousOrder?.key===accessKey&&previousForm?.dataset.orderId===id&&acceptsReceipt(previousOrder.order);
+  const preserve=previousOrder?.key===accessKey&&previousForm?.dataset.orderId===id;
   const proof=preserve?previousForm.elements.proof:null,reference=preserve?previousForm.elements.payment_reference:null;
   const oldRefresh=$('#refresh-order'),oldSubmit=preserve?previousForm.querySelector('[type=submit]'):null,submitDisabled=oldSubmit?.disabled;
   const previousSchedule=scheduleReceipt;
   orderRefreshing=!provided;
   if(!provided&&(preserve||preserveDetails)){if(oldRefresh){oldRefresh.disabled=true;oldRefresh.textContent='Refreshing…';}if(oldSubmit)oldSubmit.disabled=true;}
   else if(!provided)app.innerHTML='<div class="loading" role="status">Opening your order…</div>';
-  try{const order=provided||await api('get_order',{order_id:id},token);if(!isCurrent())return;displayedOrder={key:accessKey,order};scheduleReceipt=null;const s=catalog.settings;const refunded=fulfillmentStatus(order)==='refunded';const active=!refunded&&!['cancelled','expired'].includes(order.fulfillment_status);const proofPaused=active&&order.uploads_paused===true;const canProof=acceptsReceipt(order);
+  try{
+    const order=provided||await api('get_order',{order_id:id},token);
+    if(!isCurrent())return;
+    clearOrderView();
+    const now=orderClock(order),deadline=Date.parse(order.payment_deadline);
+    const view={key:accessKey,order,now,stopCountdown:null};
+    displayedOrder=view;
+    const s=catalog.settings,refunded=fulfillmentStatus(order)==='refunded';
+    const active=!refunded&&!['cancelled','expired'].includes(order.fulfillment_status);
+    const proofPaused=active&&order.uploads_paused===true,canProof=acceptsReceipt(order,now());
+    const timedPayment=canProof&&Number.isFinite(deadline)&&!['direct','in_person'].includes(order.order_source);
+    const details=`<div class="order-details">${orderTracking(order)}${pickupProofSection(order)}<section class="panel order-section"><h2>Your treats</h2>${order.items.map(orderItem).join('')}<div class="totals"><div><span>Products</span><span>${money(order.subtotal_cents)}</span></div><div><span>Discount${order.promo_snapshot?.code?' · '+esc(order.promo_snapshot.code):''}</span><span>−${money(order.discount_cents)}</span></div><div><span>${order.method==='pickup'?'Pickup':'Delivery'}</span><span>${esc(deliveryFeeSummary(order,money))}</span></div><div class="grand-total"><span>Current order total</span><span>${money(order.total_cents)}</span></div>${separateDeliveryPaid(order)?`<div><span>Separate delivery payment received</span><span>${money(separateDeliveryPaid(order))}</span></div>`:''}${order.paid_amount_cents!=null?`<div><span>Original approved payment</span><span>${money(order.paid_amount_cents)}</span></div>`:''}</div>${!refunded&&order.payment_status==='paid'&&order.paid_amount_cents+separateDeliveryPaid(order)!==order.total_cents&&!['pending','quoted','courier'].includes(order.delivery_charge?.state)?'<p class="muted" style="font-size:11px">Your order was updated after payment approval. Any agreed adjustment is handled directly with our team. Payment remains Paid.</p>':''}</section><section class="panel order-section"><h2>${statusLabel(order.method)} & contact details</h2><div class="info-grid"><div><strong>Fulfillment date</strong>${formatDate(order.fulfillment_date)}</div><div><strong>Buyer</strong>${esc(order.buyer.name)}<br>${esc(order.buyer.email)}<br>${esc(order.buyer.phone)}</div>${order.method==='delivery'?`<div><strong>Recipient</strong>${esc(order.recipient.name)}<br>${esc(order.recipient.phone)}</div><div><strong>Delivery address</strong>${esc([order.address.line1,order.address.line2,order.address.locality,order.address.postal_code].filter(Boolean).join(', '))}</div><div style="grid-column:1/-1"><strong>Delivery window</strong>${esc(order.delivery_window||s.delivery_window||'9:00 AM – 6:00 PM')}<br><small>Exact arrival time cannot be selected or guaranteed. The team books your courier manually.</small></div>${order.delivery_zone_description?`<div style="grid-column:1/-1">${zoneDescription(order.delivery_zone_description)}</div>`:''}`:`<div><strong>Pickup address</strong><div class="pickup-text">${esc(order.pickup_address||s.pickup_address||'Contact the kitchen for pickup details.')}</div></div><div class="pickup-details"><strong>Pickup hours & instructions</strong><div class="pickup-text">${esc(order.pickup_hours||s.pickup_hours||'')}</div><div class="pickup-text">${esc(order.pickup_instructions||s.pickup_instructions||'')}</div></div>`}${order.instructions?`<div style="grid-column:1/-1"><strong>Your instructions</strong>${esc(order.instructions)}</div>`:''}</div></section><section class="panel order-section"><h2>Order updates</h2><ul class="timeline">${(order.history||[]).filter(h=>h.action!=='staff_note').slice().reverse().map(h=>`<li>${esc(statusLabel(h.action))}${h.reason?`<br>${esc(h.reason)}`:''}<small>${datetime(h.at)}</small></li>`).join('')||'<li>Your order has been received.</li>'}</ul></section></div>`;
+    const paymentColumn=`<aside>${deliveryReceiptSection(order,{esc,money,accept:PHOTO_ACCEPT,paymentOptions:()=>renderPaymentOptions(order,s,{esc,purpose:'delivery',amountCents:order.delivery_charge.fee_cents})})}<section class="panel order-section initial-payment"><h2>${refunded?'Order refunded':canProof?'Your next step: payment':!active?'Order closed':order.payment_status==='under_review'?'Your payment is under review':order.payment_status==='paid'?'Payment approved':'Order payment'}</h2>${refunded?'<div class="notice">Our team has marked this order as refunded. Your original payment record is kept for reference. Contact the kitchen if you have questions about your refund.</div>':proofPaused?`<div class="notice"><strong>Payment-proof uploads are paused for maintenance.</strong><p>${order.order_source==='direct'?'Your payment link has no automatic expiry.':'Your payment deadline is paused too. You have '+Math.ceil((order.payment_seconds_remaining||0)/60)+' minute(s) remaining when uploads reopen.'} Your reserved items remain held.</p><p>Please return after maintenance to upload your receipt.</p></div>`:canProof?`${timedPayment?paymentCountdownMarkup(deadline,datetime(order.payment_deadline),now):'<p class="muted">Pay the full amount and upload your proof of payment. This payment link stays open until payment is submitted or our team closes the order.</p>'}${renderPaymentOptions(order,s,{esc})}<div class="notice">${money(order.total_cents)} due in full. Your reserved quantities are held while a timely receipt is under review.</div><form id="proof-form"><label class="field">Proof of payment <span class="muted">Required</span><input name="proof" type="file" required accept="${PHOTO_ACCEPT}"><small>${RECEIPT_HELP}</small></label>${inputField('Payment reference <span class="muted">Optional</span>','payment_reference','','text',false,'maxlength="200"')}<div id="proof-error" role="alert"></div><div id="proof-progress" role="status" aria-live="polite" aria-atomic="true"></div><button type="submit" class="button block">Submit payment proof</button></form>`:!active&&order.payment_status!=='paid'?'<div class="notice">This order is closed and cannot accept payment proof. If you already sent payment, contact our team before taking any further payment action. Your unpaid reservation has been released.</div>':order.payment_status==='under_review'?receiptProgress('received'):order.payment_status==='paid'?`<div class="notice success">Your initial payment of ${money(order.paid_amount_cents??order.total_cents)} was approved.</div><p class="muted" style="font-size:12px">${order.fulfillment_status==='cancelled'?'This order was cancelled. Cancellation does not confirm a refund; please contact the team.':'We’ll update this page as your order is prepared.'}</p>`:`<div class="notice">${!active?'This order is closed and cannot accept payment proof.':'The payment-proof deadline has passed. Refresh to see its updated status.'} If you already sent payment, contact us before taking any further payment action. Otherwise, you can place a new order when available.</div>`}${order.payment_reference?`<p style="font-size:11px">Payment reference: ${esc(order.payment_reference)}</p>`:''}</section><section class="help-card"><strong>Need a hand with your order?</strong>For changes, concerns, or cancellation requests, please contact our kitchen and mention <strong style="display:inline">${esc(order.reference)}</strong>.${s.contact_phone?`<p>${esc(s.contact_phone)}</p>`:''}${s.contact_email?`<p>${esc(s.contact_email)}</p>`:''}<p style="margin-top:10px"><a href="mailto:elio.cheesecakes@gmail.com">Contact Elio Basque Cheesecake →</a></p></section><p class="muted no-print" style="font-size:10px;margin-top:16px">Keep this private link safe. Anyone with the full link can view this order.</p></aside>`;
     app.innerHTML=`<a href="order.html" class="muted" style="font-size:12px">← Back to the menu</a><div class="order-title" style="margin-top:25px"><div><span class="eyebrow">Your order with Elio Basque Cheesecake</span><h1>${esc(order.reference)}</h1><button class="button-quiet no-print" id="copy-order-reference" type="button">Copy order ID</button><p class="muted" style="font-size:12px">Use this order ID in your courier’s booking notes.</p><p class="muted" style="font-size:12px">Placed ${datetime(order.created_at)}</p><div class="order-statuses"><span class="badge ${order.payment_status==='paid'?'success':''}">${statusLabel(order.payment_status)}</span><span class="badge">${statusLabel(fulfillmentStatus(order))}</span></div></div><div class="no-print"><button class="button-quiet" id="refresh-order">Refresh status</button></div></div><div id="order-refresh-status" role="status" hidden></div>
-    ${orderEmailMarkup(order,token)}<div class="order-layout"><div>${orderTracking(order)}${pickupProofSection(order)}<section class="panel order-section"><h2>Your treats</h2>${order.items.map(orderItem).join('')}<div class="totals"><div><span>Products</span><span>${money(order.subtotal_cents)}</span></div><div><span>Discount${order.promo_snapshot?.code?' · '+esc(order.promo_snapshot.code):''}</span><span>−${money(order.discount_cents)}</span></div><div><span>${order.method==='pickup'?'Pickup':'Delivery'}</span><span>${esc(deliveryFeeSummary(order,money))}</span></div><div class="grand-total"><span>Current order total</span><span>${money(order.total_cents)}</span></div>${separateDeliveryPaid(order)?`<div><span>Separate delivery payment received</span><span>${money(separateDeliveryPaid(order))}</span></div>`:''}${order.paid_amount_cents!=null?`<div><span>Original approved payment</span><span>${money(order.paid_amount_cents)}</span></div>`:''}</div>${!refunded&&order.payment_status==='paid'&&order.paid_amount_cents+separateDeliveryPaid(order)!==order.total_cents&&!['pending','quoted','courier'].includes(order.delivery_charge?.state)?'<p class="muted" style="font-size:11px">Your order was updated after payment approval. Any agreed adjustment is handled directly with our team. Payment remains Paid.</p>':''}</section><section class="panel order-section"><h2>${statusLabel(order.method)} & contact details</h2><div class="info-grid"><div><strong>Fulfillment date</strong>${formatDate(order.fulfillment_date)}</div><div><strong>Buyer</strong>${esc(order.buyer.name)}<br>${esc(order.buyer.email)}<br>${esc(order.buyer.phone)}</div>${order.method==='delivery'?`<div><strong>Recipient</strong>${esc(order.recipient.name)}<br>${esc(order.recipient.phone)}</div><div><strong>Delivery address</strong>${esc([order.address.line1,order.address.line2,order.address.locality,order.address.postal_code].filter(Boolean).join(', '))}</div><div style="grid-column:1/-1"><strong>Delivery window</strong>${esc(order.delivery_window||s.delivery_window||'9:00 AM – 6:00 PM')}<br><small>Exact arrival time cannot be selected or guaranteed. The team books your courier manually.</small></div>${order.delivery_zone_description?`<div style="grid-column:1/-1">${zoneDescription(order.delivery_zone_description)}</div>`:''}`:`<div><strong>Pickup address</strong><div class="pickup-text">${esc(order.pickup_address||s.pickup_address||'Contact the kitchen for pickup details.')}</div></div><div class="pickup-details"><strong>Pickup hours & instructions</strong><div class="pickup-text">${esc(order.pickup_hours||s.pickup_hours||'')}</div><div class="pickup-text">${esc(order.pickup_instructions||s.pickup_instructions||'')}</div></div>`}${order.instructions?`<div style="grid-column:1/-1"><strong>Your instructions</strong>${esc(order.instructions)}</div>`:''}</div></section><section class="panel order-section"><h2>Order updates</h2><ul class="timeline">${(order.history||[]).filter(h=>h.action!=='staff_note').slice().reverse().map(h=>`<li>${esc(statusLabel(h.action))}${h.reason?`<br>${esc(h.reason)}`:''}<small>${datetime(h.at)}</small></li>`).join('')||'<li>Your order has been received.</li>'}</ul></section></div><aside>${deliveryReceiptSection(order,{esc,money,accept:PHOTO_ACCEPT,paymentOptions:()=>renderPaymentOptions(order,s,{esc,purpose:'delivery',amountCents:order.delivery_charge.fee_cents})})}<section class="panel order-section"><h2>${refunded?'Order refunded':canProof?'Your next step: payment':!active?'Order closed':order.payment_status==='under_review'?'Your payment is under review':order.payment_status==='paid'?'Payment approved':'Order payment'}</h2>${refunded?'<div class="notice">Our team has marked this order as refunded. Your original payment record is kept for reference. Contact the kitchen if you have questions about your refund.</div>':proofPaused?`<div class="notice"><strong>Payment-proof uploads are paused for maintenance.</strong><p>${order.order_source==='direct'?'Your payment link has no automatic expiry.':'Your payment deadline is paused too. You have '+Math.ceil((order.payment_seconds_remaining||0)/60)+' minute(s) remaining when uploads reopen.'} Your reserved items remain held.</p><p>Please return after maintenance to upload your receipt.</p></div>`:canProof?`<p class="muted" style="font-size:12px">Pay the full amount and upload your proof of payment.${order.order_source==='direct'?' This payment link stays open until payment is submitted or our team closes the order.':' Please upload before <strong>'+datetime(order.payment_deadline)+'</strong>.'}</p>${renderPaymentOptions(order,s,{esc})}<div class="notice">${money(order.total_cents)} due in full. Your reserved quantities are held while a timely receipt is under review.</div><form id="proof-form"><label class="field">Proof of payment <span class="muted">Required</span><input name="proof" type="file" required accept="${PHOTO_ACCEPT}"><small>${RECEIPT_HELP}</small></label>${inputField('Payment reference <span class="muted">Optional</span>','payment_reference','','text',false,'maxlength="200"')}<div id="proof-error" role="alert"></div><div id="proof-progress" role="status" aria-live="polite" aria-atomic="true"></div><button type="submit" class="button block">Submit payment proof</button></form>`:!active&&order.payment_status!=='paid'?'<div class="notice">This order is closed and cannot accept payment proof. If you already sent payment, contact our team before taking any further payment action. Your unpaid reservation has been released.</div>':order.payment_status==='under_review'?receiptProgress('received'):order.payment_status==='paid'?`<div class="notice success">Your initial payment of ${money(order.paid_amount_cents??order.total_cents)} was approved.</div><p class="muted" style="font-size:12px">${order.fulfillment_status==='cancelled'?'This order was cancelled. Cancellation does not confirm a refund; please contact the team.':'We’ll update this page as your order is prepared.'}</p>`:`<div class="notice">${!active?'This order is closed and cannot accept payment proof.':'The payment-proof deadline has passed. Refresh to see its updated status.'} If you already sent payment, contact us before taking any further payment action. Otherwise, you can place a new order when available.</div>`}${order.payment_reference?`<p style="font-size:11px">Payment reference: ${esc(order.payment_reference)}</p>`:''}</section><section class="help-card"><strong>Need a hand with your order?</strong>For changes, concerns, or cancellation requests, please contact our kitchen and mention <strong style="display:inline">${esc(order.reference)}</strong>.${s.contact_phone?`<p>${esc(s.contact_phone)}</p>`:''}${s.contact_email?`<p>${esc(s.contact_email)}</p>`:''}<p style="margin-top:10px"><a href="mailto:elio.cheesecakes@gmail.com">Contact Elio Basque Cheesecake →</a></p></section><p class="muted no-print" style="font-size:10px;margin-top:16px">Keep this private link safe. Anyone with the full link can view this order.</p></aside></div>`;
+    ${orderEmailMarkup(order,token)}<div class="order-layout${timedPayment?' payment-due':''}">${timedPayment?paymentColumn+details:details+paymentColumn}</div>`;
+    if(timedPayment&&provided&&!previousOrder){
+      const title=app.querySelector('.order-title h1');title.tabIndex=-1;title.focus({preventScroll:true});app.scrollIntoView({block:'start',behavior:'instant'});
+    }
     bindDeliveryReceipt(app.querySelector('[data-delivery-receipt]'), { upload: (file,reference) => upload(file,{kind:'delivery',order_id:id,token,payment_reference:reference}), refresh: () => renderOrder() });
     bindOrderEmail(app.querySelector('#order-email-form'), {
       save: email => api('add_order_email', { order_id: id, email }, token),
@@ -460,21 +481,45 @@ async function renderOrder(provided=null){
     if(canProof){
       const form=$('#proof-form');form.dataset.orderId=id;
       if(proof&&reference){form.elements.proof.replaceWith(proof);form.elements.payment_reference.replaceWith(reference);}
-      const schedule=()=>{const left=order.payment_deadline?new Date(order.payment_deadline)-new Date():60000;refreshTimer=setTimeout(()=>{if(!busy&&(order.payment_deadline||!form.elements.proof.files.length))renderOrder()},Math.max(1000,Math.min(left+1000,2147483647)))};
-      bindReceiptUpload(form,{upload,validatePhoto,orderId:id,token,readOrder:()=>api('get_order',{order_id:id},token),onReceived:current=>{if(form.isConnected&&accessKey===orderAccessKey())return renderOrder(current)},canStart:()=>{if(busy||orderRefreshing)return false;if(!acceptsReceipt(order)){void renderOrder();return false;}return true;},refreshControl:$('#refresh-order'),onBusy:value=>{busy=value;if(value)clearTimeout(refreshTimer)},onSettled:({accepted})=>{if(!accepted&&form.isConnected)schedule()}});
+      const countdown=app.querySelector('[data-payment-countdown]');
+      const refreshWhenIdle=()=>{if(form.isConnected&&accessKey===orderAccessKey()&&!busy&&!orderRefreshing)void renderOrder();};
+      const schedule=()=>{
+        clearTimeout(refreshTimer);
+        const wait=Number.isFinite(deadline)?Math.max(1000,deadline-now()+1000):60000;
+        refreshTimer=setTimeout(()=>{if(Number.isFinite(deadline)||!form.elements.proof.files.length)refreshWhenIdle();},Math.min(wait,2147483647));
+      };
+      function paymentWindowEnded(){
+        if(form.getAttribute('aria-busy')==='true')return 'Your receipt is being submitted. Keep this page open for confirmation.';
+        form.closest('.initial-payment').classList.add('payment-window-ended');
+        form.querySelector('[type=submit]').disabled=true;
+        return 'Check your order status before sending payment. If you already paid, contact the kitchen.';
+      }
+      if(countdown)view.stopCountdown=mountPaymentCountdown(countdown,{deadline,now,onElapsed:paymentWindowEnded,onReturn:refreshWhenIdle});
+      bindReceiptUpload(form,{
+        upload,validatePhoto,orderId:id,token,readOrder:()=>api('get_order',{order_id:id},token),
+        onReceived:current=>{if(form.isConnected&&accessKey===orderAccessKey())return renderOrder(current);},
+        canStart:()=>{if(busy||orderRefreshing)return false;if(!acceptsReceipt(order,now())){void renderOrder();return false;}return true;},
+        refreshControl:$('#refresh-order'),onBusy:value=>{busy=value;if(value)clearTimeout(refreshTimer);},
+        onAccepted:()=>{view.stopCountdown?.();view.stopCountdown=null;countdown?.remove();},
+        onSettled:({accepted})=>{
+          if(accepted||!form.isConnected)return;
+          if(countdown&&!acceptsReceipt(order,now()))countdown.querySelector('[data-clock-detail]').textContent=paymentWindowEnded();
+          schedule();
+        }
+      });
       scheduleReceipt=schedule;schedule();
     }
   }catch(e){
     if(!isCurrent())return;
-    if(preserve&&previousForm.isConnected&&acceptsReceipt(previousOrder.order)&&temporaryOrderReadFailure(e)){
+    if(preserve&&previousForm.isConnected&&acceptsReceipt(previousOrder.order,previousOrder.now())&&temporaryOrderReadFailure(e)){
       const notice=$('#order-refresh-status');notice.hidden=false;notice.className='notice danger';notice.textContent='We couldn’t refresh the order. Your selected receipt and reference are still here. Try Refresh status again.';
       previousSchedule?.();return;
     }
     if(preserveDetails&&temporaryOrderReadFailure(e)){
       const notice=$('#order-refresh-status');notice.hidden=false;notice.className='notice danger';notice.textContent='We couldn’t refresh your order. These are the last loaded details. Try Refresh status again.';return;
     }
-    displayedOrder=null;scheduleReceipt=null;app.innerHTML=`<div class="panel empty-state"><h1>We couldn’t open that order</h1><p>${esc(e.message)}</p><p>Use the complete secure link in your email, or sign in to the account used for this order.</p><a href="account.html?next=order.html" class="button-secondary">My account</a> <a href="mailto:elio.cheesecakes@gmail.com" class="button-quiet">Contact the kitchen</a></div>`}
-  finally{if(isCurrent()){orderRefreshing=false;if(oldRefresh?.isConnected){oldRefresh.disabled=false;oldRefresh.textContent='Refresh status';}if(oldSubmit?.isConnected)oldSubmit.disabled=submitDisabled;}}
+    clearOrderView();app.innerHTML=`<div class="panel empty-state"><h1>We couldn’t open that order</h1><p>${esc(e.message)}</p><p>Use the complete secure link in your email, or sign in to the account used for this order.</p><a href="account.html?next=order.html" class="button-secondary">My account</a> <a href="mailto:elio.cheesecakes@gmail.com" class="button-quiet">Contact the kitchen</a></div>`}
+  finally{if(isCurrent()){orderRefreshing=false;if(oldRefresh?.isConnected){oldRefresh.disabled=false;oldRefresh.textContent='Refresh status';}if(oldSubmit?.isConnected)oldSubmit.disabled=submitDisabled||!acceptsReceipt(previousOrder.order,previousOrder.now());}}
 }
 window.addEventListener('elio-maintenance-change',()=>{if(location.hash.includes('order=')&&!busy)renderOrder();});
 async function init(){
@@ -483,7 +528,7 @@ async function init(){
  try{
  await ready;
  // Flavor descriptions load independently; ordering uses the authoritative catalog below.
- if(auth){const {data}=await auth.getSession();session=data.session;auth.onAuthStateChange((event,next)=>{const changed=session?.user?.id!==next?.user?.id;session=next;updatePromoUi();if(changed&&location.hash.includes('order=')){orderReadId++;orderRefreshing=false;displayedOrder=null;setTimeout(()=>renderOrder(),0);}});}
+ if(auth){const {data}=await auth.getSession();session=data.session;auth.onAuthStateChange((event,next)=>{const changed=session?.user?.id!==next?.user?.id;session=next;updatePromoUi();if(changed&&location.hash.includes('order=')){orderReadId++;orderRefreshing=false;clearOrderView();setTimeout(()=>renderOrder(),0);}});}
   if(configured)catalog=prepareCatalog(await api('catalog'));else catalog.settings.paused=true;
   state.items=mergeBasketItems(state.items,999);
   if(!state.fulfillment_date)state.fulfillment_date=firstAvailableDate(state.items,catalog.products,catalog.settings,catalog.inventory,new Date(),state.method);

@@ -7,7 +7,7 @@ export function receiptProgress(stage,message=''){
 }
 
 // Retain the actual file/input nodes on failure so cached conversion and retry use the same receipt.
-export function bindReceiptUpload(form,{upload,validatePhoto,orderId,token,readOrder,onReceived,onBusy,onSettled,canStart=()=>true,refreshControl}){
+export function bindReceiptUpload(form,{upload,validatePhoto,orderId,token,readOrder,onReceived,onBusy,onAccepted,onSettled,canStart=()=>true,refreshControl}){
  const button=form.querySelector('[type=submit]'),status=form.querySelector('#proof-progress'),errorBox=form.querySelector('#proof-error');
  let pending=false,uncertain=false,accepted=false;
  const controls=[...form.querySelectorAll('input,button'),refreshControl].filter(Boolean);
@@ -34,7 +34,7 @@ export function bindReceiptUpload(form,{upload,validatePhoto,orderId,token,readO
    if(uncertain){display('checking');const current=await readOrder();uncertain=false;if(changed(current)){accepted=true;await onReceived(current);return;}}
    display('preparing');
    await upload(file,{kind:'proof',order_id:orderId,token,payment_reference:reference,onProgress:next=>{stage=next;display(next);}});
-   accepted=true;status.innerHTML=receiptProgress('received');button.textContent='Receipt received';
+   accepted=true;onAccepted?.();status.innerHTML=receiptProgress('received');button.textContent='Receipt received';
    try{await onReceived(await readOrder());}
    catch{status.innerHTML=receiptProgress('received','Your receipt was received, but we couldn’t refresh the order details. Use Refresh status to check the latest review status.');}
   }catch(error){

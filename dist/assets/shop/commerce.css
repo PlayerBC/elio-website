@@ -370,3 +370,26 @@ dialog.elio-commerce::backdrop{background: rgba(36, 26, 20, 0.42); backdrop-filt
 :where(.elio-commerce) .recipient-copy:focus-visible > span { outline: 2px solid var(--brown); outline-offset: 2px; }
 :where(.elio-commerce) .checkout-promo summary{cursor:pointer;font-weight:600;padding:10px 0;}
 :where(.elio-commerce) .checkout-promo[open] summary{margin-bottom:10px;}
+
+/* Put the active payment step first on phones and keep the desktop summary alongside it. */
+@media screen and (min-width:951px) {
+  .order-layout.payment-due > aside { grid-column:2; grid-row:1; min-width:0; }
+  .order-layout.payment-due > .order-details { grid-column:1; grid-row:1; min-width:0; }
+}
+:where(.elio-commerce) .payment-deadline {
+  margin:14px 0 18px;
+  padding:12px 15px;
+  border:1px solid #ddc8a7;
+  border-radius:10px;
+  background:#f7efe2;
+  color:#4d3529;
+}
+.payment-deadline-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; }
+.payment-deadline-heading strong { font-size:14px; }
+.payment-deadline [role=timer] { font-size:clamp(23px,3vw,29px); font-weight:650; font-variant-numeric:tabular-nums; line-height:1.15; white-space:nowrap; }
+:where(.elio-commerce) .payment-deadline p { margin:7px 0 0; font-size:13px; line-height:1.5; }
+.payment-deadline.is-soon { border-color:#c89972; background:#fbefe2; }
+.payment-deadline.is-soon [role=timer] { color:#804327; }
+.payment-clock-announcement { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.initial-payment.payment-window-ended > :is(.payment-options,.notice,#proof-form) { display:none; }
+@media print { .payment-deadline-heading { display:none; } }

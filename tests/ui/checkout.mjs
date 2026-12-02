@@ -100,11 +100,16 @@ try{
   if(width===1440)assert.equal(calls.filter(a=>a==='create_order').length,2);
   assert.equal(created.total_cents,10000-(guest?0:1000)+(method==='delivery'?3000:0));assert.equal(await h.remaining({id:flavor},fixture.date),97);
   assert.equal(created[method==='delivery'?'delivery_window':'pickup_hours'],method==='delivery'?deliveryHours:pickupHours);
+  const countdown=page.locator('[data-payment-countdown]');
+  assert.match(await countdown.getByRole('timer').innerText(),/^(30:00|29:\d\d)$/);
+  assert.equal(await countdown.locator('time').getAttribute('datetime'),new Date(created.payment_deadline).toISOString());
+  const deadlineBox=await countdown.boundingBox();assert(deadlineBox.y>=0&&deadlineBox.y+deadlineBox.height<=1000,'The checkout handoff shows the deadline without scrolling');
+  if(width===390)await page.locator('.initial-payment').screenshot({path:join(out,'payment-countdown-phone.png')});
   assert(Math.abs(Date.parse(created.payment_deadline)-Date.parse(created.created_at)-30*60000)<1000);
   for(const label of ['GCash','BDO','East West'])assert(await page.getByText(label,{exact:true}).count()>0);
   const bytes=await page.evaluate(async()=>{const c=document.createElement('canvas');c.width=360;c.height=140;const x=c.getContext('2d');x.fillStyle='white';x.fillRect(0,0,360,140);x.fillStyle='black';x.font='24px Arial';x.fillText('QA PAYMENT RECEIPT',10,60);return [...new Uint8Array(await(await new Promise(r=>c.toBlob(r,'image/png'))).arrayBuffer())];});
   await page.locator('[name=proof]').setInputFiles({name:'receipt.png',mimeType:'image/png',buffer:Buffer.from(bytes)});await page.getByRole('button',{name:'Submit payment proof',exact:true}).click();await page.getByRole('heading',{name:'Your payment is under review'}).waitFor();
-  assert.equal(uploads.length,1);assert.equal((await h.order(created.id)).payment_status,'under_review');
+  assert.equal(await countdown.count(),0);assert.equal(uploads.length,1);assert.equal((await h.order(created.id)).payment_status,'under_review');
   const paid=await h.action('approve_payment',await h.order(created.id));assert.equal(paid.total_cents,created.total_cents);
   // Valid long contact values must remain readable without widening the page.
   await db.query("update elio.orders set data=jsonb_set(jsonb_set(data,'{buyer,email}',to_jsonb($2::text)),'{instructions}',to_jsonb($3::text)) where id=$1",[created.id,'customer.with.a.long.address+order-confirmation@example.test','Long reference: '+ 'A'.repeat(150)]);

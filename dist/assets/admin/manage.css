@@ -351,3 +351,14 @@
  #product-results .product-card-actions .product-card-mobile-only{display:flex;border-color:#e5cec5;background:#fffdf9;color:#a34739}
  #product-results .product-card-actions>[data-action=edit-product]:only-child{grid-column:1/-1}
 }
+.team-permissions{margin:1rem 0;padding:0;border:0;min-width:0}
+.team-permissions[hidden],.sidebar-link[hidden],.sidebar-group:not(:has(.sidebar-link:not([hidden]))){display:none}
+.team-permissions legend{margin-bottom:.55rem;font-weight:700}
+.team-permission-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+.team-permission-grid label{display:flex;align-items:flex-start;min-height:44px;gap:.65rem;padding:.75rem .85rem;border:1px solid var(--line);border-radius:9px;cursor:pointer}
+.team-permission-grid input[type=checkbox]{width:1rem;height:1rem;min-height:0;margin:.1rem 0 0;flex:none;accent-color:var(--caramel)}
+.team-permission-grid label:has(:checked){border-color:#b7946d;background:#faf5ec}
+.team-permission-grid label:focus-within{outline:2px solid var(--caramel);outline-offset:2px}
+.team-permission-grid small,.team-rights-summary{display:block;margin-top:.25rem;color:var(--muted);line-height:1.4}
+.team-shortcuts{display:flex;flex-wrap:wrap;gap:.65rem}
+@media(max-width:600px){.team-permission-grid{grid-template-columns:minmax(0,1fr)}.team-list td:first-child{overflow-wrap:anywhere}.team-list .button{white-space:normal}}

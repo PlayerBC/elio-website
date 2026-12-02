@@ -1,6 +1,7 @@
+import {staffTools, staffHas, limitedStaff, canVisit, teamPanel, setTeamEditor, teamPayload} from './team-access.js';
 import {createAdminReads} from './admin-reads.js';
 import {createEditorDraft} from './editor-draft.js';
-import {canEditDeliveryTracking,isUpcomingOrder,matchesOrderView,orderNextStep,orderQuickPanel,reviewSince,reviewWait} from './order-dashboard.js?v=tracking-upcoming-1';
+import {canEditDeliveryTracking,isUpcomingOrder,matchesOrderView,orderNextStep,orderQuickPanel,reviewSince,reviewWait} from './order-dashboard.js?v=staff-permissions-1';
 import {adminOrderView,inventoryMonthDrafts} from './progress-state.js';
 import {temporaryOrderReadFailure} from './account-return.js';
 import {mountBackup} from './backup.js';
@@ -87,6 +88,9 @@ state.printSelection = new Set();
 state.orderTaskView='all';state.selectedOrderId=null;let orderOpenRequest=0;
 state.orderPage=0;state.orderPageSize=50;state.orderTotal=0;state.orderPageLoading=false;
 const adminReads=createAdminReads(api);let scopedGeneration=0,scopedPendingKey=null,scopedError=null,orderSearchTimer=null;
+const reviewQueueOnly = () => limitedStaff(state) && !staffHas(state,'orders') && staffHas(state,'payments');
+const needsDeliveryReview = order => order?.order_source==='direct' && order.delivery_charge?.state==='quoted' && order.delivery_charge.proof_status==='under_review' && order.payment_status==='paid' && !order.refund_label && !['cancelled','expired','refunded'].includes(order.fulfillment_status);
+const orderRights = () => ({canReview:staffHas(state,'payments'),canPos:staffHas(state,'pos')});
 let activeOrder = null;
 let productDraft = null;
 let productCopy = null;
@@ -149,7 +153,7 @@ const stockProducts = () => state.products.filter(p => p.kind === 'flavor' && !p
 const areaProducts = () => state.products.filter(p => !p.deleted_at && (state.view === 'flavors' ? p.kind === 'flavor' : p.kind !== 'flavor'));
 const productNoun = (plural = false) => state.view === 'flavors' ? (plural ? 'flavors' : 'flavor') : (plural ? 'boxes' : 'box');
 const owner = () => !state.connected || state.role === 'owner';
-const readonly = () => state.connected && state.role !== 'owner' ? '<p class="notice">Only an owner can change this section. Your staff role can manage orders and daily quantities.</p>' : '';
+const readonly = () => state.connected && state.role !== 'owner' ? '<p class="notice">Only an owner can change this section.</p>' : '';
 const locked = () => !state.connected ? 'disabled title="Connect the backend before saving"' : '';
 const ownerLocked = () => !state.connected || state.role !== 'owner' ? 'disabled' : '';
 const option = (value, text, selected) => `<option value="${esc(value)}" ${String(selected) === String(value) ? 'selected' : ''}>${esc(text)}</option>`;
@@ -225,7 +229,14 @@ async function refresh() {
   if(!state.connected && ['#accounting','#affiliates','#maintenance','#website-photos','#backup','#marketing'].includes(location.hash) && result.role==='owner')state.view=location.hash.slice(1);
   if(!state.connected && ['#orders','#checklist','#pos'].includes(location.hash))state.view=location.hash.slice(1);
   if(!state.connected && /^#calendar(?:\?|$)/.test(location.hash))state.view='calendar';
+  const permissionsChanged=state.connected && (state.role!==result.role || JSON.stringify(state.staff_permissions)!==JSON.stringify(result.staff_permissions));
+  if(permissionsChanged){
+    if(modal.open)modal.close();
+    activeOrder=null;orderOpenRequest++;state.staff=[];state.selectedOrderId=null;state.orderPage=0;state.printSelection.clear();
+    state.analyticsReport=null;state.productionReport=null;
+  }
   Object.assign(state, result, { connected: true, scopedReads:result.orders_mode==='scoped', analyticsUpdatedAt: new Date().toISOString() });
+  if(!canVisit(state,state.view))state.view='overview';
   adminReads.invalidate();scopedGeneration++;scopedPendingKey=null;scopedError=null;
   state.promos = state.promos.filter(promo => !promo.newsletter_managed && !promo.affiliate_managed);
   state.products.sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || a.name.localeCompare(b.name));
@@ -235,14 +246,20 @@ async function refresh() {
   $('#review-count').hidden = reviews === 0;
   $('#shop-status').textContent = state.settings.paused ? 'New orders paused' : 'Shop accepting orders';
   if(state.scopedReads&&['orders','analytics','production'].includes(state.view)){const view=state.view,params=scopedParams(view);await adminReads.load(view,params);if(request!==bootstrapRequest||userId!==staffUserId)return;}
-  if(state.scopedReads&&state.view==='orders'&&state.printSelection.size){const valid=new Set((await api('admin_order_ids',orderFilters())).ids);state.printSelection.forEach(id=>{if(!valid.has(id))state.printSelection.delete(id);});}
+  if(state.scopedReads&&state.view==='orders'&&staffHas(state,'orders')&&state.printSelection.size){const valid=new Set((await api('admin_order_ids',orderFilters())).ids);state.printSelection.forEach(id=>{if(!valid.has(id))state.printSelection.delete(id);});}
   render();
 }
 function render() {
+  if(!canVisit(state,state.view))state.view='overview';
+  for(const button of $$('#admin-nav .sidebar-link')){
+    if(!canVisit(state,button.dataset.view)){button.hidden=true;button.dataset.permissionHidden='true';}
+    else if(button.dataset.permissionHidden){delete button.dataset.permissionHidden;button.hidden=false;}
+  }
+  const ordersLabel=$('#orders-nav-label');if(ordersLabel)ordersLabel.textContent=reviewQueueOnly()?'Payment review':'Orders';
   rememberOrderView();
   if(state.view==='pos'&&state.connected&&loadingPOS&&$('#pos-manager'))return;
   posController?.destroy();posController=null;loadingPOS=null;
-  $('[data-view="checklist"]').hidden = !state.connected;
+  $('[data-view="checklist"]').hidden = !state.connected||!canVisit(state,'checklist');
   if (state.view === 'checklist' && state.connected && checklistController) {
     checklistController.refresh();
     return;
@@ -286,12 +303,16 @@ function render() {
   views.marketing=()=>'<div id="marketing-insights-manager"></div>';
   const heldSettings=state.view==='settings'&&state.connected&&(settingsDraft.dirty()||settingsDraft.busy())?settingsDraft.form:null;
 $('#workspace').innerHTML = setupNotice() + views[state.view]();
+  if(limitedStaff(state)){
+    for(const link of $$('#workspace [data-view]'))if(!canVisit(state,link.dataset.view))link.remove();
+    if(!staffHas(state,'payments'))for(const action of $$('#workspace [data-intent="proof"],#workspace [data-intent="approve"]'))action.remove();
+  }
   if(state.connected&&state.view==='pos'){
 const host=$('#pos-manager');
     host.innerHTML='<p role="status">Opening POS…</p>';
-    loadingPOS=import('./pos.js?v=box-quantity-1').then(({mountPOS})=>{
+    loadingPOS=import('./pos.js?v=staff-permissions-1').then(({mountPOS})=>{
       if(!host.isConnected||!state.connected)return;
-      posController=mountPOS(host,{role:state.role,openKitchenOrder:openPOSDetails,onOrderSaved:()=>{void refresh().catch(()=>toast('Refresh the dashboard to update its order totals.'));}});
+      posController=mountPOS(host,{role:state.role,canReviewPayments:staffHas(state,'payments'),openKitchenOrder:openPOSDetails,onOrderSaved:()=>{void refresh().catch(()=>toast('Refresh the dashboard to update its order totals.'));}});
       return posController;
     }).catch(()=>{
       if(host.isConnected)host.innerHTML='<p role="alert">The POS could not open. <button type="button" class="button button-secondary" data-action="retry-pos">Try again</button></p>';
@@ -306,11 +327,11 @@ const host=$('#pos-manager');
       }),
     });
   }
-  if (state.connected && state.view === 'orders') {
+  if (state.connected && state.view === 'orders' && staffHas(state,'orders')) {
     mountOrderChecklists($('#order-checklists'), { api, today: manilaDate(), initialDate: state.filters.date });
   }
   if(heldSettings)$('[data-form=settings]').replaceWith(heldSettings);
-  if(state.view==='overview'&&state.connected)void loadAttentionCalendar($('#workspace'),{api,esc,dateTime});
+  if(state.view==='overview'&&state.connected&&staffHas(state,'orders'))void loadAttentionCalendar($('#workspace'),{api,esc,dateTime});
   if(state.view==='backup')mountBackup($('#backup-manager'),{api,owner:state.connected&&owner(),esc,money});
   if(state.view==='marketing')marketingController=mountMarketingInsights($('#marketing-insights-manager'),{api,owner:state.connected&&owner(),esc,money,today:manilaDate(),openOrder,openAffiliate(id){initialAffiliate=id;state.view='affiliates';render();}});
   if(state.view==='offers')voucherCampaignsController=mountVoucherCampaigns($('#voucher-campaigns-manager'),{owner:state.connected&&state.role==='owner'});
@@ -322,13 +343,18 @@ const host=$('#pos-manager');
   if(state.view==='affiliates'){affiliatesController=mountAffiliates($('#affiliates-manager'),{role:state.role,connected:state.connected,initialAffiliate});initialAffiliate=null;}
   if(state.view==='settings'&&!heldSettings){mountPaymentEditor($('#workspace'),{esc,disabled:Boolean(ownerLocked())});settingsDraft.mount($('[data-form=settings]'),{reset:true});}
   if(state.view!=='settings'||!state.connected)settingsDraft.clear();
+  if(state.view==='team'&&owner()){
+    const form=$('[data-form="staff"]');
+    form.elements.role.onchange=()=>{form.querySelector('fieldset').hidden=form.elements.role.value!=='staff';};
+    form.elements.email.onchange=()=>{const email=form.elements.email.value.trim().toLowerCase();setTeamEditor(form,state.staff.find(person=>person.email.toLowerCase()===email));};
+  }
   if(state.view==='faqs')bindFaqView(state,$('#workspace'),render);
   if(state.view==='newsletter')newsletterAdmin.mount($('#workspace'));
   if(state.view==='promos' && owner())newsletterOffers.mount($('#workspace'));
   syncVisitorPolling();
   syncPromoStatuses();if(state.view==='orders')syncOrderPrintSelection();
 }
-function orderFilters(){return {...state.filters,task:state.orderTaskView};}
+function orderFilters(){return reviewQueueOnly()?{task:'review'}:{...state.filters,task:state.orderTaskView};}
 function scopedParams(view=state.view){
  if(view==='orders')return {...orderFilters(),page:state.orderPage,limit:state.orderPageSize};
  if(view==='analytics'){const filter=state.analyticsFilter;return filter.period==='custom'?{start:filter.start,end:filter.end}:analyticsDateRange(filter.period,manilaDate());}
@@ -354,7 +380,7 @@ function scopedViewReady(){
 function orderPagination(){
  if(!state.scopedReads)return '';
  const total=state.orderTotal,start=total?state.orderPage*state.orderPageSize+1:0,end=Math.min(total,(state.orderPage+1)*state.orderPageSize),busy=state.orderPageLoading;
- return `<div class="order-pagination"><p class="muted" role="status">${busy?'Loading matching orders…':`Showing ${start}–${end} of ${total} matching orders`}</p><div class="row-actions"><button type="button" class="button button-secondary" data-action="order-page" data-direction="-1" ${busy||!state.orderPage?'disabled':''}>Previous</button><button type="button" class="button button-secondary" data-action="order-page" data-direction="1" ${busy||end>=total?'disabled':''}>Next</button></div></div><p class="help-text">The checkbox selects this page. Select all matching orders to print across pages. CSV export includes every matching order.</p>`;
+ return `<div class="order-pagination"><p class="muted" role="status">${busy?'Loading matching orders…':`Showing ${start}–${end} of ${total} matching orders`}</p><div class="row-actions"><button type="button" class="button button-secondary" data-action="order-page" data-direction="-1" ${busy||!state.orderPage?'disabled':''}>Previous</button><button type="button" class="button button-secondary" data-action="order-page" data-direction="1" ${busy||end>=total?'disabled':''}>Next</button></div></div>${reviewQueueOnly()?'':'<p class="help-text">The checkbox selects this page. Select all matching orders to print across pages. CSV export includes every matching order.</p>'}`;
 }
 function showOrderLoading(){
  if(state.view!=='orders'||!$('#order-table'))return;
@@ -388,6 +414,10 @@ function analyticsView() {
   return heading('Analytics', 'Your orders, sales and most-loved flavors.', `<button class="button button-secondary" data-action="refresh" ${locked()}>Refresh analytics</button>`) + renderAnalytics(state, { today: manilaDate(), money, escapeHtml: esc, formatDate });
 }
 function overviewView() {
+  if(limitedStaff(state)&&!staffHas(state,'orders')){
+    const tools=staffTools.filter(tool=>staffHas(state,tool.key));
+    return heading('Your kitchen tools','Choose a tool to get started.')+'<div class="team-shortcuts">'+tools.map(tool=>`<button class="button button-secondary" data-view="${tool.view}">${esc(tool.label)}</button>`).join('')+'</div>';
+  }
   const today = manilaDate();
   const backup = state.connected && owner() ? state.backup_health : null;
   const warnBackup = backup && ['error', 'stale'].includes(backup.state);
@@ -424,7 +454,7 @@ function filteredOrders() {
 function orderTable(orders, compact = false) {
   const selectionHeader=compact?'':`<th class="order-select-cell"><input type="checkbox" id="select-print-orders" aria-label="${state.scopedReads?'Select this page for printing':'Select all shown orders for printing'}"></th>`;
   if (!orders.length) return empty('No orders to show', 'Orders matching your filters will appear here.');
-  return `<div class="table-wrap"><table class="data-table"><thead><tr>${selectionHeader}<th>Order / customer</th><th>Fulfillment</th><th>Payment</th>${compact ? '' : '<th>Next step</th>'}<th>Total</th></tr></thead><tbody>${orders.map(order => `<tr ${!compact?`data-order-row="${esc(order.id)}" class="${order.id===state.selectedOrderId?'order-selected':''}"`:''}>${compact ? '' : `<td class="order-select-cell"><input type="checkbox" data-print-order="${esc(order.id)}" aria-label="Select ${esc(order.reference)} for printing" ${state.printSelection.has(order.id) ? 'checked' : ''}></td>`}<td><button class="table-link" data-action="open-order" data-id="${esc(order.id)}">${esc(order.reference)}</button><small>${esc(order.buyer?.name || 'Client not recorded')}${order.refund_label ? ' · Refund label' : ''}</small></td><td>${esc(humanDate(order.fulfillment_date))}<small>${esc(order.order_source==='in_person'?'In-person sale':label(order.method))}</small></td><td>${orderPaymentBadges(order)}${needsPaymentReview(order)?`<small>${esc(reviewWait(order))}</small>`:''}</td>${compact ? '' : `<td><span class="order-next-heading">${esc(orderNextStep(order).title)}</span>${badge(fulfillmentStatus(order))}<button type="button" class="table-link order-select-action" data-action="select-order" data-id="${esc(order.id)}" aria-label="Quick actions for ${esc(order.reference)}" aria-controls="order-quick-panel" aria-expanded="${order.id===state.selectedOrderId}">Quick actions →</button></td>`}<td>${money(order.total_cents)}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="data-table"><thead><tr>${selectionHeader}<th>Order / customer</th><th>Fulfillment</th><th>Payment</th>${compact ? '' : '<th>Next step</th>'}<th>Total</th></tr></thead><tbody>${orders.map(order => `<tr ${!compact?`data-order-row="${esc(order.id)}" class="${order.id===state.selectedOrderId?'order-selected':''}"`:''}>${compact ? '' : `<td class="order-select-cell"><input type="checkbox" data-print-order="${esc(order.id)}" aria-label="Select ${esc(order.reference)} for printing" ${state.printSelection.has(order.id) ? 'checked' : ''}></td>`}<td><button class="table-link" data-action="open-order" data-id="${esc(order.id)}">${esc(order.reference)}</button><small>${esc(order.buyer?.name || 'Client not recorded')}${order.refund_label ? ' · Refund label' : ''}</small></td><td>${esc(humanDate(order.fulfillment_date))}<small>${esc(order.order_source==='in_person'?'In-person sale':label(order.method))}</small></td><td>${orderPaymentBadges(order)}${needsPaymentReview(order)?`<small>${esc(reviewWait(order))}</small>`:''}</td>${compact ? '' : `<td><span class="order-next-heading">${esc(orderNextStep(order,orderRights()).title)}</span>${badge(fulfillmentStatus(order))}<button type="button" class="table-link order-select-action" data-action="select-order" data-id="${esc(order.id)}" aria-label="Quick actions for ${esc(order.reference)}" aria-controls="order-quick-panel" aria-expanded="${order.id===state.selectedOrderId}">Quick actions →</button></td>`}<td>${money(order.total_cents)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function syncOrderPrintSelection() {
   if (state.view !== 'orders') return;
@@ -454,13 +484,18 @@ async function loadPrintOrders(ids) {
   return orders;
 }
 function ordersView() {
+  if(reviewQueueOnly()){
+    const rows=state.orders.filter(o=>needsPaymentReview(o)||needsDeliveryReview(o)).map(o=>`<tr><td><button class="table-link" data-action="open-order" data-id="${esc(o.id)}">${esc(o.reference)}</button><small>${needsDeliveryReview(o)?'Delivery fee':esc(reviewWait(o))}</small></td><td>${money(needsDeliveryReview(o)?o.delivery_charge.fee_cents:o.total_cents)}</td><td><button class="button button-secondary" data-action="open-order" data-id="${esc(o.id)}">Review receipt</button></td></tr>`).join('');
+    return heading('Payment review','Check submitted receipts against the amount received.')+
+      (rows?`<section class="panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Amount due</th><th>Receipt</th></tr></thead><tbody>${rows}</tbody></table></div>${orderPagination()}</section>`:empty('No payments to review','New receipts will appear here.'));
+  }
   const f = state.filters,shown=filteredOrders();
   if(!shown.some(o=>o.id===state.selectedOrderId))state.selectedOrderId=null;
   return heading('Orders', 'From the first checkout to the final handoff.', `<button class="button button-secondary" data-action="export-orders" ${locked()}>Export CSV</button><button class="button" data-action="refresh" ${locked()}>Refresh orders</button>`) + orderViewTabs() + (state.connected ? '<details class="panel order-checklist-print-panel" id="order-checklists"></details>' : '') + `<div class="orders-dashboard${state.selectedOrderId?' has-order-selection':''}"><section class="panel"><div class="filters"><label>Search<input type="search" id="order-search" data-filter="search" placeholder="Reference, name, email, or phone" value="${esc(f.search)}"></label><label>Payment<select data-filter="payment">${options(PAYMENT, f.payment, 'All payment statuses')}</select></label><label>Fulfillment<select data-filter="fulfillment">${options(FULFILLMENT, f.fulfillment, 'All fulfillment statuses')}</select></label><label>Method<select data-filter="method">${options(['pickup', 'delivery'], f.method, 'Pickup & delivery')}</select></label></div><div class="filter-secondary">${input('filter-date', 'Fulfillment date', f.date, 'date', 'data-filter="date"')}${select('filter-refund', 'Refund label', option('', 'All orders', f.refund) + option('yes', 'With Refund label', f.refund) + option('no', 'Without Refund label', f.refund), 'data-filter="refund"')}<label class="check-field no-margin"><input type="checkbox" data-filter="upcoming" ${f.upcoming ? 'checked' : ''}>Upcoming (including overdue)</label><button class="button button-quiet" data-action="clear-filters">Clear filters</button></div><div class="section-heading"><h2 class="order-view-title">${orderViewTitle()}</h2><p class="muted no-margin" id="order-count">${state.scopedReads?state.orderTotal:filteredOrders().length} orders</p></div><div class="order-print-actions"><p id="print-selection-count" aria-live="polite">0 selected</p><button class="button button-secondary" data-action="print-selected-orders" disabled>Print selected</button><button class="button button-quiet" data-action="clear-print-selection" disabled>Clear selection</button>${state.scopedReads?`<button class="button button-quiet" data-action="select-matching-orders" ${!state.orderTotal?'disabled':''}>Select all ${state.orderTotal} matching orders</button>`:''}</div><div id="order-table">${orderTable(shown)}</div><div id="order-pagination">${orderPagination()}</div></section><aside class="panel order-quick-panel" id="order-quick-panel" aria-label="Selected order" ${state.selectedOrderId?'':'hidden'}>${currentOrderPanel()}</aside></div>`;
 }
 function orderViewTitle(){return {all:'All orders',review:'Needs review',awaiting_payment:'Awaiting payment',today:'Due today'}[state.orderTaskView]||'All orders';}
 function orderViewTabs(){return `<div class="order-view-tabs" role="group" aria-label="Order views">${[['review','Needs review'],['awaiting_payment','Awaiting payment'],['today','Due today'],['all','All orders']].map(([id,title])=>`<button type="button" class="button" data-action="order-view" data-order-view="${id}" aria-pressed="${state.orderTaskView===id}">${title}<span>${state.scopedReads?state.reporting.order_summary[id]:state.orders.filter(o=>matchesOrderView(o,id,manilaDate())).length}</span></button>`).join('')}</div>`;}
-function currentOrderPanel(){const order=state.orders.find(o=>o.id===state.selectedOrderId);return order?`<button type="button" class="order-quick-close" data-action="close-quick-order" aria-label="Close quick actions">×</button>${orderQuickPanel(order,{escapeHtml:esc,money,formatDate:humanDate,locked:!state.connected})}`:'';}
+function currentOrderPanel(){const order=state.orders.find(o=>o.id===state.selectedOrderId);return order?`<button type="button" class="order-quick-close" data-action="close-quick-order" aria-label="Close quick actions">×</button>${orderQuickPanel(order,{...orderRights(),escapeHtml:esc,money,formatDate:humanDate,locked:!state.connected})}`:'';}
 function syncOrderQuickPanel(){
  const panel=$('#order-quick-panel');panel.hidden=!state.selectedOrderId;panel.innerHTML=currentOrderPanel();
  panel.closest('.orders-dashboard').classList.toggle('has-order-selection',!!state.selectedOrderId);
@@ -605,7 +640,8 @@ function settingsView() {
   return heading('Shop settings', 'The practical details behind every happy order.') + readonly() + `<form data-form="settings" data-edit-revision="${editRevision(s)}" class="shop-settings">${formError}<div class="settings-grid"><section class="panel"><h2>Your business</h2>${input('shop_name', 'Shop name', s.shop_name || 'Elio Basque Cheesecake', 'text', 'required maxlength="120"')}${input('contact_email', 'Contact email', s.contact_email, 'email', 'required')}${input('contact_phone', 'Contact number', s.contact_phone, 'tel', 'required maxlength="40"')}${input('site_url', 'Ordering website URL', s.site_url || '', 'url', 'placeholder="https://your-preview.example"', 'Use the preview URL during testing. Order emails link to this site.')}</section><section class="panel"><h2>Pickup</h2>${textarea('pickup_address', 'Pickup address', s.pickup_address, '', 'required')}${input('pickup_hours', 'Opening hours', s.pickup_hours, 'text', 'placeholder="Enter your actual pickup hours"')}${textarea('pickup_instructions', 'Pickup instructions', s.pickup_instructions)}</section>${renderPaymentEditor(s,{esc,disabled:Boolean(ownerLocked())})}<section class="panel full-span"><h2>Delivery & reminders</h2><div class="settings-columns"><div>${input('delivery_window', 'Delivery window', s.delivery_window || '', 'text', 'required') }<p class="help-text">Customers choose a date only. Arrival may be anytime in this window; morning courier booking is not a promised morning arrival.</p></div><div>${input('reminder_time', 'Fulfillment-day reminder time · Manila', s.reminder_time || '08:00', 'time', 'required')}${check('reminders_enabled', 'Send reminders for active paid orders due that day', s.reminders_enabled)}<p class="help-text">Requires a configured email service and scheduler. Saved settings alone do not confirm email delivery.</p></div></div></section><section class="panel full-span"><h2>Production schedule</h2><div class="settings-columns"><div>${weekdayFields('production_weekdays', 'Production weekdays', s.production_weekdays)}${input('cutoff_time', 'Optional order cutoff · Manila', s.cutoff_time || '', 'time', '', 'Before the cutoff, today counts if it is an eligible production day. At or after the cutoff, counting starts tomorrow. Leave blank to always start counting tomorrow.')}<p class="help-text">The fulfillment day does not count as a production day. With a 12 PM cutoff and all production days open: a two-day product ordered on September 19 before noon is ready September 21; at or after noon, September 22. Excluded production dates are skipped.</p></div><div>${dateCalendar('nonproduction_dates', 'Additional non-production dates', s.nonproduction_dates, 'These dates do not count toward product lead times. They do not close pickup or delivery bookings.', manilaDate(), Boolean(ownerLocked()), { mode: 'closures' })}</div></div></section><section class="panel full-span"><h2>Fulfillment availability</h2>${weekdayFields('fulfillment_weekdays', 'Pickup & delivery weekdays', s.fulfillment_weekdays)}<div class="settings-columns"><div>${dateCalendar('blocked_dates', 'Dates closed to new fulfillment bookings', s.blocked_dates, 'No new pickup or delivery bookings on these dates. Existing bookings stay intact. These dates can still be production days.', manilaDate(), Boolean(ownerLocked()), { mode: 'closures' })}</div><div>${dateCalendar('delivery_blocked_dates', 'Dates closed to new delivery bookings', s.delivery_blocked_dates, 'Delivery is unavailable on these dates. Pickup remains available unless also closed above. Existing bookings stay intact.', manilaDate(), Boolean(ownerLocked()), { mode: 'closures' })}</div></div></section><section class="panel full-span"><h2>Ordering status</h2>${check('paused', 'Pause new orders', s.paused !== false)}${textarea('pause_message', 'Message while orders are paused', s.pause_message || '', 'Existing order access and eligible proof uploads stay available.')}</section></div><div class="dialog-actions settings-save"><button class="button" ${ownerLocked()} type="submit">Save shop settings</button></div></form><section class="panel settings-zones"><div class="section-heading"><h2>Delivery zones</h2><button class="button button-secondary" data-action="new-zone" ${owner() ? '' : 'disabled'}>+ Add zone</button></div>${state.zones.length ? state.zones.map(zone => `<div class="zone-card"><div class="section-heading no-margin"><strong>${esc(zone.name)} · ${money(zone.fee_cents)}</strong><span>${badge(zone.active ? 'active' : 'inactive')} <button class="button button-quiet" data-action="edit-zone" data-id="${esc(zone.id)}">Edit</button></span></div><p>${esc(zone.localities.join(' · '))}</p>${zone.description ? `<p class="zone-description">${esc(zone.description)}</p>` : ''}</div>`).join('') : empty('Define where you deliver', 'Add specific city / barangay combinations and their fixed fees. Checkout blocks addresses outside your active covered locations.')}</section>`;
 }
 function teamView() {
-  return heading('Your kitchen team', 'Give the right people access to daily operations.') + readonly() + `<section class="panel"><div class="section-heading"><h2>Team members</h2><button class="button button-secondary" data-action="load-team" ${ownerLocked()}>Refresh team</button></div>${state.staff.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Email</th><th>Role</th></tr></thead><tbody>${state.staff.map(person => `<tr><td>${esc(person.email)}</td><td>${badge(person.role)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Load the team after signing in as an owner. First-owner setup is completed through the protected database setup steps.</p>'}<div class="subsection"><h3>Add or change access</h3><p class="muted">The person must already have a verified customer account. Owners manage the catalog, settings, promo codes, and team. Staff manage orders and daily quantities.</p><form data-form="staff">${formError}<div class="field-row">${input('email', 'Verified account email', '', 'email', 'required')}${select('role', 'Access level', option('staff', 'Staff', 'staff') + option('owner', 'Owner', 'staff') + option('none', 'Remove team access', 'staff'))}</div><button type="submit" class="button" ${ownerLocked()}>Update access</button></form></div></section>`;
+  return heading('Your kitchen team','Choose the tools each person can use.') + readonly() +
+    teamPanel(state.staff,{esc,badge,input,select,option,formError,disabled:ownerLocked()});
 }
 
 function openProduct(id) {
@@ -818,7 +854,7 @@ function totals(order) {
 function deliveryTrackingForm(order) {
   if (order.method !== 'delivery') return '';
   const link=deliveryTrackingUrl(order.delivery_tracking_url);
-  const editable=canEditDeliveryTracking(order);
+  const editable=staffHas(state,'orders')&&canEditDeliveryTracking(order);
   return `<section class="detail-section delivery-tracking-admin"><h3>Delivery tracking</h3>${link?`<p><a href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open current tracking link ↗</a></p>`:''}${editable?`<form data-form="delivery-tracking">${formError}${input('tracking_url','Tracking link',order.delivery_tracking_url||'','url','maxlength="2048" placeholder="https://…" aria-describedby="tracking-help"')}<small class="help-text" id="tracking-help">Paste the booking link from Lalamove or Grab.</small><button class="button button-secondary" type="submit">Save tracking link</button></form>`:`<p class="muted">${order.payment_status!=='paid'&&!CLOSED.has(order.fulfillment_status)?'Tracking can be added after payment is approved.':link?'This order is closed. Its last tracking link is shown above.':'No tracking link was added to this order.'}</p>`}</section>`;
 }
 async function openOrder(id) {
@@ -836,6 +872,7 @@ async function openPOSDetails(id,section){
   if(target){target.tabIndex=-1;target.focus();}
 }
 async function enterPOS(id,intent){
+  if(!canVisit(state,'pos'))return;
   if(modal.open)await closeDialog();
   if(modal.open)return;
   state.view='pos';
@@ -848,7 +885,7 @@ async function enterPOS(id,intent){
 }
 async function quickOrderAction(id,intent){
  if(!state.connected||!['owner','staff'].includes(state.role)||!await openOrder(id))return;
- const order=activeOrder,userId=staffUserId,next=orderNextStep(order);
+ const order=activeOrder,userId=staffUserId,next=orderNextStep(order,orderRights());
  if(intent==='proof'){const button=$('[data-action="view-proof"]',modal);if(button)await onAction(button);return;}
  if(intent==='tracking'){$('[name="tracking_url"]',modal)?.focus();return;}
  if(intent==='approve'&&next.action==='approve'){orderActionDialog('approve_payment');return;}
@@ -861,11 +898,25 @@ async function quickOrderAction(id,intent){
 function renderOrderDialog() {
   orderEditBaseline=null;editDraft=null;
   const o = activeOrder;
-  const canProgress = o.payment_status === 'paid' && isActiveFulfillment(o);
+  if(reviewQueueOnly() && (!staffHas(state,'pos')||!['direct','in_person'].includes(o.order_source)||state.view==='orders')){
+    if(needsPaymentReview(o))return orderActionDialog('approve_payment');
+    if(needsDeliveryReview(o))return showDeliveryReview(o);
+    return showDialog(o.reference,`<p id="print-order">${esc(o.delivery_charge?.proof_status?label(o.delivery_charge.proof_status)+' delivery receipt':label(o.payment_status))}</p>`);
+  }
+  const canProgress = staffHas(state,'orders') && o.payment_status === 'paid' && isActiveFulfillment(o);
   const statuses = ['confirmed', 'preparing', o.method === 'pickup' ? 'ready_for_pickup' : 'out_for_delivery', 'completed'];
   const address = o.address ? [o.address.line1, o.address.line2, o.address.locality, o.address.postal_code].filter(Boolean).join('\n') : '';
   const notes = o.staff_notes || (o.history || []).filter(event => event.action === 'staff_note').map(event => ({ note: event.reason }));
-  showDialog(o.reference, `<div id="print-order"><p class="muted">Placed ${esc(dateTime(o.created_at))} · Revision ${o.revision}</p><div class="order-status-row">${orderPaymentBadges(o)} ${badge(fulfillmentStatus(o))}</div><div class="order-detail-grid"><section class="detail-section"><h3>Buyer</h3><p><strong>${esc(o.buyer?.name)}</strong>\n${esc(o.buyer?.email)}\n${esc(o.buyer?.phone)}</p>${o.buyer?.social_username ? `<p>${esc(o.buyer.social_platform?.toLowerCase() === 'na' ? 'Social contact' : label(o.buyer.social_platform))}: ${esc(o.buyer.social_username)}</p>` : ''}</section><section class="detail-section"><h3>${esc(label(o.method))} · ${esc(humanDate(o.fulfillment_date))}</h3>${o.method === 'delivery' ? `<p><strong>${esc(o.recipient?.name)}</strong>\n${esc(o.recipient?.phone)}\n${esc(address)}</p>` : `<p>${esc(o.pickup_address || state.settings.pickup_address || '')}</p>`}${o.method === 'delivery' && o.delivery_zone_description ? `<p class="zone-description">${esc(o.delivery_zone_description)}</p>` : ''}${o.instructions ? `<p>Instructions: ${esc(o.instructions)}</p>` : ''}</section></div>${deliveryTrackingForm(o)}${itemTable(o.items,o.gift)}${totals(o)}${privateOrderLinkField()}${o.order_source==='direct'&&o.delivery_charge?.proof_status==='under_review'?`<section class="detail-section"><h3>Delivery receipt awaiting review</h3><button type="button" class="button button-secondary" data-action="pos-delivery-receipt">Review delivery receipt</button></section>`:''}${pickupProofSection(o, PHOTO_ACCEPT)}${o.order_source === 'direct' ? orderPhotosMarkup() : ''}${o.payment_status === 'paid' && !o.gift && !o.refund_label ? '<p class="muted">Any difference after an order edit is settled directly with the customer. The original payment record and current fulfillment progress are retained.</p>' : ''}<section class="detail-section proof-block"><h3>Initial payment</h3>${o.pos_payment?`<p>Recorded via POS · ${esc(o.pos_payment.label)}</p>`:''}${o.order_source==='direct'?`<p><button type="button" class="button button-secondary" data-action="pos-receipt">Open in POS</button></p>`:''}<p>Reference: ${esc(o.payment_reference || 'Not provided')}</p>${o.proof_path ? '<button class="button button-secondary" data-action="view-proof">View private payment proof ↗</button>' : `<p class="muted">${o.payment_status === 'awaiting_payment' && !CLOSED.has(o.fulfillment_status) ? o.order_source==='direct'?'Payment link stays open until payment or manual cancellation.':`Proof deadline: ${esc(dateTime(o.payment_deadline))}` : 'No payment proof on this order.'}</p>`}<div id="proof-viewer"></div></section>${o.refund_label ? '<p class="notice">Fulfillment is Refunded. Remove the Refund label to restore the previous fulfillment status. Refund transfers are handled manually.</p>' : ''}${o.buyer?.email && (o.order_source!=='direct'||o.pos_email_opt_in) && o.method === 'pickup' && canProgress && o.fulfillment_status === 'ready_for_pickup' ? `<section class="detail-section pickup-reminder"><h3>Pickup reminder</h3><p class="muted">Send a reminder to ${esc(o.buyer?.email)} if this order is still waiting for collection.</p><button type="button" class="button button-secondary" data-action="send-pickup-reminder">Send pickup reminder</button><p class="help-text">${o.pickup_reminder_requested_at ? `Last requested ${esc(dateTime(o.pickup_reminder_requested_at))}. ` : ''}Check Email delivery for sending status. Allow 15 minutes between reminders.</p></section>` : ''}<div class="order-toolbar">${needsPaymentReview(o) ? '<button class="button" data-action="payment-approve">Review payment</button><button class="button button-secondary" data-action="payment-reject">Reject payment</button>' : ''}${canProgress ? `<select id="next-fulfillment" aria-label="Fulfillment status">${options(statuses, o.fulfillment_status, null)}</select><button class="button button-secondary" data-action="fulfill-order">Update progress</button>` : ''}${!CLOSED.has(o.fulfillment_status) ? '<button class="button button-secondary" data-action="edit-order">Edit order</button><button class="button button-quiet" data-action="cancel-order">Cancel order</button>' : '<button class="button button-secondary" data-action="edit-contact">Edit contact details</button>'}<button class="button button-quiet" data-action="refund-label">${o.refund_label ? 'Remove' : 'Apply'} Refund label</button><button class="button button-quiet" data-action="print-order">Print summary</button></div><section class="private-staff"><h3>Private staff notes</h3>${notes.map(note => `<p class="muted">${esc(typeof note === 'string' ? note : note.note || note.text || '')}</p>`).join('')}<form data-form="staff-note">${formError}${textarea('note', 'Add a private note', '', 'Visible only to authorized team members.', 'required maxlength="4000"')}<button type="submit" class="button button-secondary">Save note</button></form></section><section class="subsection history-block"><h3>Order history</h3><ol class="history">${(o.history || []).slice().reverse().map(event => `<li><strong>${esc(label(event.action))}</strong>${event.reason ? ` — ${esc(event.reason)}` : ''}<small>${esc(dateTime(event.at || event.created_at))} · ${esc(typeof event.actor === 'object' ? event.actor.email || event.actor.id || 'Team member' : event.actor || 'System')}</small>${event.before || event.after ? `<details><summary>View recorded changes</summary><div class="change-grid"><div><strong>Before</strong>${historySnapshot(event.before)}</div><div><strong>After</strong>${historySnapshot(event.after)}</div></div></details>` : ''}</li>`).join('') || '<li>Order history is recorded as changes are made.</li>'}</ol></section></div>`);
+  showDialog(o.reference, `<div id="print-order"><p class="muted">Placed ${esc(dateTime(o.created_at))} · Revision ${o.revision}</p><div class="order-status-row">${orderPaymentBadges(o)} ${badge(fulfillmentStatus(o))}</div><div class="order-detail-grid"><section class="detail-section"><h3>Buyer</h3><p><strong>${esc(o.buyer?.name)}</strong>\n${esc(o.buyer?.email)}\n${esc(o.buyer?.phone)}</p>${o.buyer?.social_username ? `<p>${esc(o.buyer.social_platform?.toLowerCase() === 'na' ? 'Social contact' : label(o.buyer.social_platform))}: ${esc(o.buyer.social_username)}</p>` : ''}</section><section class="detail-section"><h3>${esc(label(o.method))} · ${esc(humanDate(o.fulfillment_date))}</h3>${o.method === 'delivery' ? `<p><strong>${esc(o.recipient?.name)}</strong>\n${esc(o.recipient?.phone)}\n${esc(address)}</p>` : `<p>${esc(o.pickup_address || state.settings.pickup_address || '')}</p>`}${o.method === 'delivery' && o.delivery_zone_description ? `<p class="zone-description">${esc(o.delivery_zone_description)}</p>` : ''}${o.instructions ? `<p>Instructions: ${esc(o.instructions)}</p>` : ''}</section></div>${deliveryTrackingForm(o)}${itemTable(o.items,o.gift)}${totals(o)}${privateOrderLinkField()}${staffHas(state,'payments')&&needsDeliveryReview(o)?`<section class="detail-section"><h3>Delivery receipt awaiting review</h3><button type="button" class="button button-secondary" data-action="pos-delivery-receipt">Review delivery receipt</button></section>`:''}${pickupProofSection(o, PHOTO_ACCEPT)}${o.order_source === 'direct' ? orderPhotosMarkup() : ''}${o.payment_status === 'paid' && !o.gift && !o.refund_label ? '<p class="muted">Any difference after an order edit is settled directly with the customer. The original payment record and current fulfillment progress are retained.</p>' : ''}<section class="detail-section proof-block"><h3>Initial payment</h3>${o.pos_payment?`<p>Recorded via POS · ${esc(o.pos_payment.label)}</p>`:''}${staffHas(state,'pos')&&o.order_source==='direct'?`<p><button type="button" class="button button-secondary" data-action="pos-receipt">Open in POS</button></p>`:''}<p>Reference: ${esc(o.payment_reference || 'Not provided')}</p>${o.proof_path && staffHas(state,'payments') ? '<button class="button button-secondary" data-action="view-proof">View private payment proof ↗</button>' : `<p class="muted">${o.payment_status === 'awaiting_payment' && !CLOSED.has(o.fulfillment_status) ? o.order_source==='direct'?'Payment link stays open until payment or manual cancellation.':`Proof deadline: ${esc(dateTime(o.payment_deadline))}` : 'No payment proof on this order.'}</p>`}<div id="proof-viewer"></div></section>${o.refund_label ? '<p class="notice">Fulfillment is Refunded. Remove the Refund label to restore the previous fulfillment status. Refund transfers are handled manually.</p>' : ''}${o.buyer?.email && (o.order_source!=='direct'||o.pos_email_opt_in) && o.method === 'pickup' && canProgress && o.fulfillment_status === 'ready_for_pickup' ? `<section class="detail-section pickup-reminder"><h3>Pickup reminder</h3><p class="muted">Send a reminder to ${esc(o.buyer?.email)} if this order is still waiting for collection.</p><button type="button" class="button button-secondary" data-action="send-pickup-reminder">Send pickup reminder</button><p class="help-text">${o.pickup_reminder_requested_at ? `Last requested ${esc(dateTime(o.pickup_reminder_requested_at))}. ` : ''}Check Email delivery for sending status. Allow 15 minutes between reminders.</p></section>` : ''}<div class="order-toolbar">${staffHas(state,'payments') && needsPaymentReview(o) ? '<button class="button" data-action="payment-approve">Review payment</button><button class="button button-secondary" data-action="payment-reject">Reject payment</button>' : ''}${canProgress ? `<select id="next-fulfillment" aria-label="Fulfillment status">${options(statuses, o.fulfillment_status, null)}</select><button class="button button-secondary" data-action="fulfill-order">Update progress</button>` : ''}${!CLOSED.has(o.fulfillment_status) ? '<button class="button button-secondary" data-action="edit-order">Edit order</button><button class="button button-quiet" data-action="cancel-order">Cancel order</button>' : '<button class="button button-secondary" data-action="edit-contact">Edit contact details</button>'}<button class="button button-quiet" data-action="refund-label">${o.refund_label ? 'Remove' : 'Apply'} Refund label</button><button class="button button-quiet" data-action="print-order">Print summary</button></div><section class="private-staff"><h3>Private staff notes</h3>${notes.map(note => `<p class="muted">${esc(typeof note === 'string' ? note : note.note || note.text || '')}</p>`).join('')}<form data-form="staff-note">${formError}${textarea('note', 'Add a private note', '', 'Visible only to authorized team members.', 'required maxlength="4000"')}<button type="submit" class="button button-secondary">Save note</button></form></section><section class="subsection history-block"><h3>Order history</h3><ol class="history">${(o.history || []).slice().reverse().map(event => `<li><strong>${esc(label(event.action))}</strong>${event.reason ? ` — ${esc(event.reason)}` : ''}<small>${esc(dateTime(event.at || event.created_at))} · ${esc(typeof event.actor === 'object' ? event.actor.email || event.actor.id || 'Team member' : event.actor || 'System')}</small>${event.before || event.after ? `<details><summary>View recorded changes</summary><div class="change-grid"><div><strong>Before</strong>${historySnapshot(event.before)}</div><div><strong>After</strong>${historySnapshot(event.after)}</div></div></details>` : ''}</li>`).join('') || '<li>Order history is recorded as changes are made.</li>'}</ol></section></div>`);
+  if(!staffHas(state,'pos')&&['direct','in_person'].includes(o.order_source)){
+    const edit=$('#dialog-body [data-action="edit-order"]');
+    if(edit){edit.dataset.action='edit-contact';edit.textContent='Edit contact details';}
+  }
+  if(!staffHas(state,'orders')){
+    $('#dialog-body [data-action="refund-label"]')?.remove();
+    $('#dialog-body .private-staff form')?.remove();
+  }
+  if(needsPaymentReview(o)&&!staffHas(state,'payments'))$('#dialog-body [data-action="cancel-order"]')?.remove();
   bindPrivateOrderLink($('#dialog-body [data-private-order-link]'),o.id,api);
   bindPickupProof($('#dialog-body [data-pickup-proof]'), {
     loadPhoto: () => api('pickup_proof_url', { order_id: o.id }),
@@ -884,6 +935,16 @@ function historySnapshot(value) {
   if (typeof value !== 'object') return `<p>${esc(value)}</p>`;
   return `<dl>${Object.entries(value).filter(([key]) => !/token|proof_path|secret/.test(key)).map(([key, val]) => `<dt>${esc(label(key))}</dt><dd>${key.endsWith('_cents') && typeof val === 'number' ? money(val) : Array.isArray(val) && key === 'items' ? val.map(item => `${item.name || item.product_id} × ${item.quantity} · ${money(item.unit_price_cents)}${selectionText(item) ? ` · ${selectionText(item)}` : ''}`).map(esc).join('<br>') : esc(typeof val === 'object' ? Object.entries(val || {}).map(([k, v]) => `${label(k)}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('\n') : String(val ?? '—'))}</dd>`).join('')}</dl>`;
 }
+function showDeliveryReview(o,reject=false){
+ const charge=o.delivery_charge;
+ const methods=state.review_methods||[];
+ const fields=reject?textarea('reason','Reason for the customer','','','required maxlength="500"'):
+   select('method','Payment method',option('','Choose a method','')+option('cash','Cash','')+methods.map(name=>option(name,name,'')).join(''),'required')+
+   input('reference','Payment reference · optional',charge.proof_reference||'','text','maxlength="160"')+
+   check('received','Full delivery payment received by ELIO',false,'required');
+ showDialog('Review delivery receipt',`<form data-form="staff-delivery-review" data-decision="${reject?'reject':'accept'}">${formError}<p><strong>${esc(o.reference)}</strong> · Delivery fee ${money(charge.fee_cents)}</p><div id="review-receipt" data-delivery="true" aria-live="polite"></div>${fields}<div class="dialog-actions"><button type="button" class="button button-secondary" data-action="toggle-delivery-review">${reject?'Back':'Request another receipt…'}</button><button class="button" type="submit">${reject?'Request another receipt':'Record delivery payment'}</button></div></form>`);
+ void loadReviewReceipt($('#review-receipt'),o);
+}
 async function loadReviewReceipt(viewer,order){
  if(!viewer)return;
  const userId=staffUserId;
@@ -891,7 +952,7 @@ async function loadReviewReceipt(viewer,order){
  const retry=()=>{if(current())viewer.innerHTML='<p role="status">The receipt could not load. <button type="button" class="button button-secondary" data-action="retry-review-receipt">Retry receipt</button></p>';};
  viewer.textContent='Loading private receipt…';
  try{
-  const response=await api('proof_url',{order_id:order.id});
+  const response=await api(viewer.dataset.delivery?'delivery_receipt_url':'proof_url',{order_id:order.id});
   if(!current())return;
   const url=new URL(typeof response==='string'?response:response.url);if(url.protocol!=='https:')throw Error('Invalid receipt link');
   const img=document.createElement('img');img.className='proof-image';img.alt='Submitted payment proof';img.referrerPolicy='no-referrer';img.onerror=retry;
@@ -902,10 +963,10 @@ async function openNextPaymentReview(button){
  const userId=staffUserId;
  button.disabled=true;
  try{
-  const orders=state.scopedReads?(await api('admin_order_page',{task:'review',page:0,limit:1})).orders:state.orders.filter(needsPaymentReview).sort((a,b)=>reviewSince(a)-reviewSince(b));
+  const orders=state.scopedReads?(await api('admin_order_page',{task:'review',page:0,limit:1})).orders:state.orders.filter(o=>needsPaymentReview(o)||(reviewQueueOnly()&&needsDeliveryReview(o))).sort((a,b)=>reviewSince(a)-reviewSince(b));
   if(!button.isConnected||!modal.open||userId!==staffUserId)return;
   if(!orders.length){button.replaceWith(document.createTextNode('Payment reviews are up to date.'));return;}
-  if(await openOrder(orders[0].id)&&needsPaymentReview(activeOrder))orderActionDialog('approve_payment');
+  if(await openOrder(orders[0].id)&&needsPaymentReview(activeOrder)&&!$('#dialog-body [data-operation="approve_payment"]'))orderActionDialog('approve_payment');
  }finally{if(button.isConnected)button.disabled=false;}
 }
 function orderActionDialog(action) {
@@ -1054,7 +1115,7 @@ async function updateActive(action, payload) {
   posController?.updateOrder(result);
   if(sameOrder&&modal.open&&(!originForm||originForm.isConnected))renderOrderDialog();
   const savedView=sameOrder?$('#print-order'):null;
-  if(savedView&&['approve_payment','reject_payment'].includes(action))savedView.insertAdjacentHTML('beforebegin','<div class="notice" role="status">Payment review saved. <button type="button" class="button button-secondary" data-action="next-payment-review">Review next receipt</button></div>');
+  if(savedView&&['approve_payment','reject_payment','pos_record_delivery_payment','pos_reject_delivery_receipt'].includes(action))savedView.insertAdjacentHTML('beforebegin','<div class="notice" role="status">Payment review saved. <button type="button" class="button button-secondary" data-action="next-payment-review">Review next receipt</button></div>');
   const success=action==='send_pickup_reminder'?'Pickup reminder queued. Check Email delivery for its status.':'Order updated.';
   try{await refresh();if(userId===staffUserId)toast(success);}
   catch{if(userId!==staffUserId)return;const message=action==='send_pickup_reminder'?'Pickup reminder queued. The dashboard could not refresh. Refresh orders when your connection returns.':'Order saved. The dashboard could not refresh. Refresh orders when your connection returns.';
@@ -1063,8 +1124,10 @@ async function updateActive(action, payload) {
 }
 async function loadTeam() {
   if (!state.connected) return;
-  state.staff = await api('list_staff');
-  render();
+  const userId=staffUserId;
+  const members=await api('list_staff');
+  if(userId!==staffUserId||!state.connected||!owner())return;
+  state.staff=members;render();
 }
 async function onAction(button) {
   if(button.dataset.action==='review-email-alert'){
@@ -1161,13 +1224,18 @@ async function onAction(button) {
     case 'new-promo': promoDialog(); break;
     case 'edit-promo': promoDialog(id); break;
     case 'delete-promo': deletePromoDialog(id); break;
+    case 'edit-team-access': {
+      const form=$('[data-form="staff"]'),person=state.staff.find(member=>member.user_id===id);
+      if(form&&person&&owner()){setTeamEditor(form,person);form.elements.role.focus();}
+      break;
+    }
     case 'load-team': await loadTeam(); break;
     case 'order-view': state.orderPage=0;state.selectedOrderId=null;state.orderTaskView=button.dataset.orderView;state.filters={search:'',payment:'',fulfillment:'',date:'',method:'',refund:'',upcoming:false};state.printSelection.clear();state.view='orders';render();$('[data-order-view="'+state.orderTaskView+'"]')?.focus({preventScroll:true});break;
     case 'select-order': selectQuickOrder(id);break;
     case 'close-quick-order': closeQuickOrder();break;
     case 'quick-order': await quickOrderAction(id,button.dataset.intent);break;
     case 'open-order': await openOrder(id); break;
-    case 'back-order': if(await canLeaveOrderEditor())renderOrderDialog(); break;
+    case 'back-order': if(reviewQueueOnly()&&$('#dialog-body [data-operation="approve_payment"]')){await closeDialog();break;} if(await canLeaveOrderEditor())renderOrderDialog(); break;
     case 'retry-review-receipt': await loadReviewReceipt(button.closest('#review-receipt,#proof-viewer'),activeOrder);break;
     case 'next-payment-review': await openNextPaymentReview(button);break;
     case 'payment-approve': orderActionDialog('approve_payment'); break;
@@ -1190,7 +1258,8 @@ async function onAction(button) {
       break;
     }
     case 'retry-pos': $('#pos-manager')?.remove();render();break;
-    case 'pos-delivery-receipt': await enterPOS(activeOrder.id,'delivery');break;
+    case 'toggle-delivery-review': showDeliveryReview(activeOrder,button.form.dataset.decision!=='reject');break;
+    case 'pos-delivery-receipt': if(staffHas(state,'pos'))await enterPOS(activeOrder.id,'delivery');else showDeliveryReview(activeOrder);break;
     case 'pos-receipt': await enterPOS(activeOrder.id,'receipt');break;
     case 'edit-order': if(['direct','in_person'].includes(activeOrder.order_source)){await enterPOS(activeOrder.id,'edit');}else startEditOrder(); break;
     case 'edit-contact': contactDialog(); break;
@@ -1219,6 +1288,7 @@ async function exportOrders() {
 
 document.addEventListener('click', async event => {
   const view = event.target.closest('[data-view]');
+  if(view&&!canVisit(state,view.dataset.view)){event.preventDefault();return;}
   if(view&&state.view==='pos'&&view.dataset.view!=='pos'&&posController&&!posController.canLeave())return;
   if(view&&state.view==='settings'&&view.dataset.view!==state.view&&!await settingsDraft.canLeave())return;
   if(view && state.view==='website-photos' && view.dataset.view!==state.view){const manager=$('#website-photos-manager');if(manager?.dataset.busy==='true'){toast('Please wait for the photo to finish saving.');return;}if(manager?.dataset.dirty==='true'&&!await confirmDialog('Discard unsaved website photo changes?',{title:'Unsaved photos',confirmLabel:'Discard changes',cancelLabel:'Keep editing'}))return;}
@@ -1561,13 +1631,19 @@ async function submitForm(form, submitter) {
       const promo = { ...(form.dataset.id ? { id: form.dataset.id } : {}), code: fieldValue(form, 'code').toUpperCase(), kind, value: kind === 'percent' ? Number(fieldValue(form, 'value')) : cents(fieldValue(form, 'value')), min_subtotal_cents: cents(fieldValue(form, 'min_subtotal')), cap_cents: kind === 'percent' && fieldValue(form, 'cap') !== '' ? cents(fieldValue(form, 'cap')) : null, per_account_limit: Number(fieldValue(form, 'per_account_limit')), global_limit: Number(fieldValue(form, 'global_limit')), expires_at: expiry.toISOString(), active: fieldChecked(form, 'active') };
       await api('save_promo', { promo, ...editorVersion(form) }); closeDialog(); await refresh(); toast('Promo code saved.'); break;
     }
-    case 'staff': await api('save_staff', { email: fieldValue(form, 'email'), role: fieldValue(form, 'role') }); await loadTeam(); toast('Team access updated.'); break;
+    case 'staff': await api('save_staff',teamPayload(form,state.staff)); await loadTeam(); toast('Team access updated.'); break;
     case 'staff-note': await updateActive('add_staff_note', orderMutationPayload({ note: fieldValue(form, 'note') })); break;
     case 'delivery-tracking': {
       const tracking_url=fieldValue(form,'tracking_url').trim();
       if(tracking_url&&!deliveryTrackingUrl(tracking_url))throw new Error('Paste a valid http:// or https:// tracking link for this booking, not the courier homepage.');
       await updateActive('save_delivery_tracking',orderMutationPayload({tracking_url}));
       break;
+    }
+    case 'staff-delivery-review': {
+      const reject=form.dataset.decision==='reject';
+      if(!reject&&!fieldChecked(form,'received'))throw Error('Confirm the full delivery fee was received.');
+      const fields=reject?{reason:fieldValue(form,'reason')}:{method:fieldValue(form,'method'),reference:fieldValue(form,'reference')};
+      await updateActive(reject?'pos_reject_delivery_receipt':'pos_record_delivery_payment',orderMutationPayload(fields));break;
     }
     case 'order-action': {
       const operation = form.dataset.operation;

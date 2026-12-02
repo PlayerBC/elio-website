@@ -1,4 +1,4 @@
-import {api,escapeHtml as esc,money} from './client.js';
+import {api,escapeHtml as esc,money,toast} from './client.js';
 import { printOrderSlips } from './order-slips.js?v=flavor-details-1';
 import { orderItemDetails, renderOrderFlavors } from './order-item-details.js';
 import { posItemVariations } from './pos-variations.js';
@@ -7,7 +7,7 @@ import {deliveryFeeSummary} from '../delivery-fee.js';
 import {accountingDatePicker,bindAccountingDates,bindCalendarDismissal} from './accounting-date-picker.js?v=pos-workspace-1';
 import {privateOrderLinkField,bindPrivateOrderLink} from './private-order-link.js';
 
-export function mountPOS(host, {role, openKitchenOrder, onOrderSaved}) {
+export function mountPOS(host, {role, canReviewPayments=true, openKitchenOrder, onOrderSaved}) {
 const scope = host.attachShadow({mode:'open'});
 const manifest=document.createElement('link');
 manifest.rel='manifest';manifest.href='pos.webmanifest';document.head.append(manifest);
@@ -280,7 +280,7 @@ function renderReceipt(o){
       ${parts.insulated?`<small>Insulated · ${esc(parts.insulated)}</small>`:''}${parts.extras.map(text=>`<small>${esc(text)}</small>`).join('')}</div>
       <strong>${money(item.line_total_cents)}</strong></li>`;
   }).join('');
-  const canSetFee=o.order_source==='direct'&&o.method==='delivery'&&!o.gift&&!o.refund_label&&!['cancelled','expired'].includes(o.fulfillment_status);
+  const canSetFee=(canReviewPayments||o.delivery_charge?.proof_status!=='under_review')&&o.order_source==='direct'&&o.method==='delivery'&&!o.gift&&!o.refund_label&&!['cancelled','expired'].includes(o.fulfillment_status);
   return `<section class="panel pos-receipt"><h2 tabindex="-1">${esc(o.reference)}</h2><p>${esc(details.join(' · '))}</p>
     <p class="receipt-status">${esc([o.gift?'Paid · Gift':readable(o.payment_status),readable(o.fulfillment_status),o.refund_label?'Refunded':''].filter(Boolean).join(' · '))}</p>
     <ul class="receipt-items">${packing}</ul>
@@ -446,6 +446,7 @@ function deliveryFeeForm(o){if(o.delivery_charge?.proof_status==='under_review')
  deliveryDialog('Edit delivery fee',fields,'pos_set_delivery_fee',o,f=>({recipient:f.get('recipient'),fee_cents:String(f.get('fee')).trim()===''?null:cents(f.get('fee')),reason:f.get('reason')}));
 }
 function deliveryReceiptReview(o){
+ if(!canReviewPayments){toast('Payment review permission is required.');return;}
  const c=o.delivery_charge,id=esc(o.id);
  modal('Review delivery receipt',`<p>${esc(o.reference)} · Separate delivery fee <strong>${money(c.fee_cents)}</strong></p>${c.proof_reference?`<p>Reference: ${esc(c.proof_reference)}</p>`:''}
   <p data-delivery-preview role="status">Opening receipt…</p><div class="row">${button('delivery-payment','Record delivery payment',`data-id="${id}"`)}${button('reject-delivery','Request another receipt',`data-id="${id}"`)}</div>`);
@@ -454,7 +455,7 @@ function deliveryReceiptReview(o){
   if(!target.isConnected)return;const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener noreferrer';a.textContent='View private delivery receipt';target.replaceChildren(a);
  }).catch(e=>{if(target.isConnected)target.textContent=e.message;});
 }
-function deliveryPaymentForm(o){const methods=[['cash','Cash'],...directMethods().filter(m=>m.active).map(x=>[x.label,x.label])];
+function deliveryPaymentForm(o){if(!canReviewPayments&&o.delivery_charge?.proof_status==='under_review'){toast('Payment review permission is required.');return;}const methods=[['cash','Cash'],...directMethods().filter(m=>m.active).map(x=>[x.label,x.label])];
  deliveryDialog('Record delivery payment','<p>Confirm Elio received <strong>'+money(o.delivery_charge.fee_cents)+'</strong> for delivery. The product payment stays unchanged.</p>'+select('method','Payment method',methods,'cash')+input('cash_received','Cash received · PHP',amount(o.delivery_charge.fee_cents),'number','min="0" step="0.01"')+input('reference','Payment reference · optional','','text','maxlength="160"')+'<label class="check"><input type="checkbox" required>Full delivery payment received by Elio</label>','pos_record_delivery_payment',o,f=>({method:f.get('method'),reference:f.get('reference'),cash_received_cents:f.get('method')==='cash'?cents(f.get('cash_received')):undefined}));
  const form=dialog.querySelector('form'), cash=form.elements.cash_received;form.elements.method.onchange=()=>{cash.closest('label').hidden=form.elements.method.value!=='cash';cash.disabled=form.elements.method.value!=='cash';};
 }

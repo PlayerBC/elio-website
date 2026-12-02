@@ -24,13 +24,28 @@ async function make(width=1440){
   data.calls.push({action,payload:structuredClone(payload)});const gate=data.gates.get(action);if(gate)await gate;
   const ok=result=>({data:structuredClone(result),error:null}),fail=error=>({data:null,error});
   if(action==='catalog')return ok(data.catalog);
+  if(action==='list_staff')return ok(data.team??[]);
+  if(action==='save_staff'){
+    const existing=data.team.find(person=>person.email===payload.email);
+    if(existing)Object.assign(existing,{role:payload.role,permissions:payload.permissions});
+    return ok({});
+  }
+  if(action==='admin_order_page'&&data.rights){
+    assert.equal(payload.task,'review');
+    const orders=[data.order,data.otherOrder].filter(o=>o.payment_status==='under_review'||o.delivery_charge?.proof_status==='under_review');
+    return ok({orders,total:orders.length,page:0,limit:50});
+  }
   if(action==='get_order'){if(data.readError)return fail(data.readError);return ok([data.order,data.otherOrder,...(data.extraOrders||[])].find(o=>o.id===payload.order_id));}
   if(action==='save_delivery_tracking'){
    const order=[data.order,data.otherOrder].find(o=>o.id===payload.order_id);
    assert(payload.idempotency_key&&order.revision===payload.revision);
    order.delivery_tracking_url=payload.tracking_url;order.revision++;return ok(order);
   }
-  if(action==='admin_bootstrap'){if(data.bootstrapError)return fail(data.bootstrapError);return ok({role:data.role,backup_health:data.backupHealth??null,products:[data.product,...data.flavors],categories:[],inventory:data.inventory,promos:[],zones:[],orders:[data.order,data.otherOrder,...(data.extraOrders||[])],settings:data.settings,staff:[],inventory_default:60,flavor_menus:{current_month:month+'-01',next_month:nextMonth+'-01',menus:data.menus},email_status:[]});}
+  if(action==='admin_bootstrap'){if(data.bootstrapError)return fail(data.bootstrapError);return ok({role:data.role,...(data.rights?{staff_permissions:data.rights,review_methods:['GCash'],orders_mode:'scoped',reporting:{order_summary:{review:data.order.payment_status==='under_review'?1:0},overview_orders:[],attention:{items:[],total:0}}}:{}),backup_health:data.backupHealth??null,products:[data.product,...data.flavors],categories:[],inventory:data.inventory,promos:[],zones:[],orders:[data.order,data.otherOrder,...(data.extraOrders||[])],settings:data.settings,staff:[],inventory_default:60,flavor_menus:{current_month:month+'-01',next_month:nextMonth+'-01',menus:data.menus},email_status:[]});}
+  if(action==='pos_record_delivery_payment'){
+   assert.equal(payload.method,'GCash');assert.equal(payload.revision,data.order.revision);assert(payload.idempotency_key);
+   Object.assign(data.order.delivery_charge,{state:'paid',proof_status:'accepted'});data.order.revision++;return ok(data.order);
+  }
   if(action==='set_fulfillment'){const order=[data.order,data.otherOrder,...(data.extraOrders||[])].find(o=>o.id===payload.order_id);assert(payload.idempotency_key);if(payload.revision!==order.revision)return fail({code:'P0001',message:'Order changed. Reload and review.'});order.fulfillment_status=payload.status;order.revision++;return ok(order);}
   if(action==='quote'){if(data.expiredPromo&&payload.promo_code)return fail({message:'This code has expired.',code:'P0001'});const discount=payload.promo_code?data.discount:0;return ok({...data.order,discount_cents:discount,total_cents:105000-discount,promo_snapshot:payload.promo_code?{code:payload.promo_code}:null});}
   if(action==='save_inventory'){if(data.mutationError)return fail(data.mutationError);for(const row of payload.rows){const old=data.inventory.find(i=>i.product_id===row.product_id&&i.date===row.date);if(old&&row.capacity<old.reserved)return fail({message:'Stock is reserved by another order.',code:'P0001'});if(old)Object.assign(old,row,{configured:true});else data.inventory.push({...row,remaining:row.capacity,reserved:0,configured:true});}return ok(data.inventory);}
@@ -198,6 +213,54 @@ try{
  }
  {
   const t=await make(),{page,data}=t;seed(data);data.role='staff';await admin(t);await view(page,'orders');await quick(page,'order1').click();const release=hold(data,'get_order');await page.locator('#order-quick-panel [data-intent=approve]').click();await page.getByRole('heading',{name:'Opening order',exact:true}).waitFor();data.session=null;await page.evaluate(()=>fixtureAuthChange('SIGNED_OUT',null));release();await page.waitForURL('**/admin-account.html?next=manage.html');assert.equal(data.calls.filter(c=>c.action==='approve_payment').length,0);await finish(t,'staff sign-out during quick-action read cannot reopen or approve an order');
+ }
+ for(const width of [390,1440]){
+  const t=await make(width),{data,page}=t;data.team=[{user_id:'teammate',email:'member@example.test',role:'staff',permissions:['orders','stock']}];
+  await admin(t);await view(page,'team');
+  await page.getByRole('button',{name:'Edit access'}).click();
+  const form=page.locator('[data-form=staff]'),box=key=>form.locator('[name=permission][value="'+key+'"]');
+  assert.equal(await form.locator('[name=email]').inputValue(),'member@example.test');
+  assert(await box('orders').isChecked());assert(await box('stock').isChecked());assert(!await box('payments').isChecked());
+  await form.locator('[name=role]').selectOption('owner');assert(!await form.locator('fieldset').isVisible());
+  await form.locator('[name=role]').selectOption('staff');
+  await box('orders').uncheck();await box('stock').uncheck();await form.getByRole('button',{name:'Update access'}).click();
+  assert.equal(data.calls.filter(c=>c.action==='save_staff').length,0);assert(await form.getByText('Choose at least one staff permission.').isVisible());
+  await box('payments').check();await box('pos').check();await form.getByRole('button',{name:'Update access'}).click();
+  await page.getByText('Payment review · Point of sale',{exact:true}).waitFor();
+  assert.deepEqual(data.calls.filter(c=>c.action==='save_staff').at(-1).payload,
+    {email:'member@example.test',role:'staff',permissions:['payments','pos'],expected:{role:'staff',permissions:['orders','stock']}});
+  await finish(t,'owner edits individual staff permissions at '+width+'px');
+ }
+ {
+  const t=await make(390),{data,page}=t;data.role='staff';data.rights=['payments'];Object.assign(data.order,{payment_status:'under_review',proof_submitted:true});
+  await admin(t);
+  await page.locator('#workspace').getByRole('button',{name:'Payment review'}).click();
+  await page.locator('#workspace').getByRole('button',{name:'Review receipt'}).click();
+  await page.locator('#review-receipt img').waitFor();assert.equal(await page.locator('[data-form=staff-note]').count(),0);
+  await page.getByRole('button',{name:'Approve full initial payment'}).click();await page.getByText('Payment review saved.',{exact:false}).waitFor();
+  assert.equal(data.order.payment_status,'paid');
+  await page.keyboard.press('Escape');await page.getByText('No payments to review',{exact:true}).waitFor();
+  assert(!data.calls.some(c=>['pos_catalog','order_checklist','admin_order_ids'].includes(c.action)));
+  await finish(t,'payment-only reviewer sees receipts and completes review on mobile');
+ }
+ {
+  const t=await make(390),{page,data}=t;data.role='staff';data.rights=['payments'];
+  Object.assign(data.order,{order_source:'direct',method:'delivery',payment_status:'paid',fulfillment_status:'confirmed',delivery_charge:{fee_cents:7000,state:'quoted',proof_status:'under_review',proof_reference:'Transfer reference'}});
+  await admin(t);await page.locator('#workspace [data-view=orders]').click();await page.getByRole('button',{name:'Review receipt'}).click();
+  const form=page.locator('[data-form=staff-delivery-review]');await form.locator('#review-receipt img').waitFor();
+  await form.getByRole('button',{name:'Request another receipt…'}).click();await form.locator('[name=reason]').waitFor();
+  await form.getByRole('button',{name:'Back'}).click();await form.locator('[name=method]').selectOption('GCash');
+  await form.locator('[name=received]').check();await form.getByRole('button',{name:'Record delivery payment'}).click();
+  await page.getByText('Payment review saved.',{exact:false}).waitFor();assert.equal(data.order.delivery_charge.proof_status,'accepted');
+  assert(!data.calls.some(c=>c.action==='pos_catalog'));await finish(t,'a payment reviewer can verify a separate delivery receipt without opening POS');
+ }
+ {
+  const t=await make(1440),{data,page}=t;data.role='staff';data.rights=['stock'];
+  await page.goto(origin+'/manage.html#orders');await page.getByRole('heading',{name:'Your kitchen tools'}).waitFor();
+  for(const name of ['orders','pos','analytics','team','calendar'])assert(!await page.locator('#admin-nav [data-view="'+name+'"]').isVisible());
+  await page.locator('#workspace').getByRole('button',{name:'Daily stock'}).click();await page.locator('[data-form=inventory]').waitFor();
+  assert(!data.calls.some(c=>['calendar_list','admin_order_page','list_staff'].includes(c.action)));
+  await finish(t,'stock-only staff lands on assigned tools and opens daily stock');
  }
  await writeFile(join(out,'results.json'),JSON.stringify({passed:results.length,results},null,2));
 }catch(error){if(currentTest&&!currentTest.page.isClosed()){await currentTest.page.screenshot({path:join(out,'failure.png'),fullPage:true});console.error(currentTest.errors);console.error(await currentTest.page.locator('body').innerText());}throw error;}finally{await browser.close();}

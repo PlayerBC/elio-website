@@ -30,7 +30,7 @@ Elio changes:
 
 All business tables are in the unexposed `elio` schema, with RLS enabled and no direct browser grants. Public RPC wrappers use invoker security; private dispatchers perform role checks and trusted price calculation. Only the service role can invoke service actions. The public browser config contains only Elio's publishable key. Elio uses its own auth storage key. Customer access checks use the signed-in user ID or a strong guest token, never an order reference or an email match alone.
 
-Owners manage catalog, promos, settings, and team access. Staff manage orders and daily quantities and can read operational analytics. The last owner cannot remove their own remaining owner role.
+Owners assign verified staff individual access to orders and fulfillment (including checklists, calendar and operational reports), payment review, POS, and daily stock. The Team page shows each assignment. Existing staff begin with all four permissions. New staff need at least one. The server checks access independently of the dashboard, including private receipt and order-photo requests. Owners manage the catalog, promos, settings and team. The last owner keeps their owner role.
 
 The customer account page shows a Staff dashboard link only after `shop_api('account_access')` returns an owner or staff role. This lightweight read uses the authenticated user ID and the private team table, ignores caller-supplied roles and user IDs, and returns no dashboard data. The dashboard continues to enforce access independently.
 

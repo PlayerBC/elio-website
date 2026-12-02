@@ -65,7 +65,25 @@ try{
    await page.screenshot({path:join(out,'newsletter-'+width+'.png'),fullPage:true});
    if(guest){assert.equal(await form.locator('a[href*="account.html"]').count(),1);await form.locator('#checkout-signin').click();await page.waitForURL('**/account.html?next=order.html');await page.goto(origin+'/order.html');await page.locator('#checkout-button').click();await page.waitForTimeout(150);assert.equal(await page.locator('#checkout-newsletter').isVisible(),false);const stored=await page.evaluate(()=>localStorage.getItem('elio-newsletter-joined-emails-v1'));assert(stored&&!stored.includes(email));}
   }
-  if(method==='delivery'){await form.locator('#copy-buyer-recipient').click();assert.equal(await form.locator('[name=recipient_name]').inputValue(),'QA customer');assert.equal(await form.locator('[name=recipient_phone]').inputValue(),'09170000000');await form.locator('[name=recipient_name]').fill('QA recipient');await form.locator('[name=recipient_phone]').fill('09170000001');await form.locator('[name=locality]').selectOption('QA City');await form.locator('[name=line1]').fill('Test address only');}
+  const copyDetails=form.getByRole('button',{name:'Use my details for the recipient',exact:true});
+  assert.equal(await copyDetails.count(),method==='delivery'?1:0);
+  if(method==='delivery'){
+   for(const testWidth of [320,390,768,1440]){
+    await page.setViewportSize({width:testWidth,height:1000});
+    const tap=await copyDetails.boundingBox(),pill=await copyDetails.locator('span').boundingBox();
+    const date=await form.locator('.checkout-fulfillment-summary .badge').boundingBox();
+    assert(tap.height>=44 && pill.height<=30 && pill.width<=112,'Compact recipient shortcut with a full tap target at '+testWidth);
+    assert(date.x+date.width<=tap.x+1 || date.y+date.height<=tap.y+1,'Date and recipient shortcut have separate space at '+testWidth);
+   }
+   await page.setViewportSize({width,height:1000});
+   await copyDetails.tap({position:{x:12,y:2}});
+   assert.equal(await form.locator('[name=recipient_name]').inputValue(),'QA customer');
+   assert.equal(await form.locator('[name=recipient_phone]').inputValue(),'09170000000');
+   await form.locator('[name=recipient_name]').fill('QA recipient');
+   await form.locator('[name=recipient_phone]').fill('09170000001');
+   await form.locator('[name=locality]').selectOption('QA City');
+   await form.locator('[name=line1]').fill('Test address only');
+  }
   if(!guest){assert.equal(await form.locator('[name=promo_code]').inputValue(),'CHECKOUT10');assert(!new URL(page.url()).hash.includes('voucher='));await page.locator('#apply-promo').click();await page.locator('#promo-status').filter({hasText:'applied'}).waitFor();}
   await page.locator('#review-order').click();await page.locator('#place-order').waitFor();
   const review=page.locator('#checkout-dialog');

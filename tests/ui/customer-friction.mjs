@@ -294,6 +294,22 @@ try{
   assert.equal(await page.locator('#app #cart').evaluate(e=>e===window.__originalBasket),true);
   assert.deepEqual(await page.evaluate(()=>({url:location.href,history:history.length,scroll:scrollY})),before,'Opening and closing preserves route, history and page position');
   await opener.click();await panel.locator('#basket-change-date').click();await panel.waitFor({state:'detached'});
+  const calendar=page.locator('#customer-calendar-popup[open]'),topDate=page.locator('#fulfillment-date'),plan=page.locator('#cart .basket-plan strong');
+  await calendar.waitFor();
+  assert(await calendar.evaluate(el=>el.contains(document.activeElement)));
+  const initialPlan=await plan.innerText(),changedDate=addDays(date,1);
+  if(!await calendar.locator('[data-customer-date="'+changedDate+'"]').count())await calendar.locator('[data-customer-month="1"]').click();
+  await calendar.locator('[data-customer-date="'+changedDate+'"]').click();await calendar.waitFor({state:'detached'});
+  assert.equal(await topDate.evaluate(el=>el.value),changedDate);
+  assert.notEqual(await plan.innerText(),initialPlan);
+  await topDate.click();
+  if(!await calendar.locator('[data-customer-date="'+date+'"]').count())await calendar.locator('[data-customer-month="-1"]').click();
+  await calendar.locator('[data-customer-date="'+date+'"]').click();await calendar.waitFor({state:'detached'});
+  assert.equal(await plan.innerText(),initialPlan);
+  if(width>700){
+   await page.locator('#basket-change-date').click();await calendar.waitFor();
+   await page.keyboard.press('Escape');await calendar.waitFor({state:'detached'});
+  }
   assert.equal(await page.locator('.customer-calendar-trigger').evaluate(e=>e===document.activeElement),true);
   await opener.click();await panel.locator('#checkout-button').click();await page.locator('#checkout-dialog[open]').waitFor();
   assert.equal(await panel.count(),0);assert.equal(await page.locator('#app #cart .quantity-control span').textContent(),'2');

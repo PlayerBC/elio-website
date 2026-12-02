@@ -13,7 +13,8 @@ try {
   const errors=[],calls=[];let settings={shop_name:'Elio',paused:false,payment_options:structuredClone(options),payment_options_revision:1,payment_note:'',contact_email:'shop@example.test',contact_phone:'09170000002',pickup_address:'Test kitchen',pickup_hours:'9 AM–6 PM',site_url:origin,delivery_window:'9 AM–6 PM',reminder_time:'08:00',production_weekdays:[0,1,2,3,4,5,6],fulfillment_weekdays:[0,1,2,3,4,5,6],nonproduction_dates:[],blocked_dates:[],delivery_blocked_dates:[]};
   const original={id:'payment-test',reference:'ELIO-PAYMENT-TEST',created_at:new Date().toISOString(),revision:1,buyer:{name:'Test customer',email:'buyer@example.test',phone:'09170000003'},items:[{name:'Signature Trio',quantity:1,unit_price_cents:90000,line_total_cents:90000,selection_labels:[]}],subtotal_cents:90000,discount_cents:0,delivery_cents:0,total_cents:90000,method:'pickup',fulfillment_date:'2026-10-01',payment_status:'awaiting_payment',fulfillment_status:'pending_confirmation',payment_deadline:new Date(Date.now()+900000).toISOString(),payment_options:structuredClone(options),payment_note:'',payment_instructions:'Accepted Payment Methods:\n\n'+options.map(o=>[o.label,o.account_name,o.account_number].join('\n')).join('\n\n'),pickup_address:'Test kitchen',pickup_hours:'9 AM–6 PM',history:[]};
   let order=structuredClone(original);
-  const ctx=await browser.newContext({viewport:{width,height:1100},hasTouch:width<500,serviceWorkers:'block'});
+  const height=width===320?568:width===390?844:1100;
+  const ctx=await browser.newContext({viewport:{width,height},hasTouch:width<500,serviceWorkers:'block'});
   await ctx.addInitScript(()=>{window.__copied=[];Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{if(window.__clipboardFail)throw Error('blocked');window.__copied.push(text);}},configurable:true});});
   await ctx.route('**/*',async route=>{
    const url=new URL(route.request().url());if(url.origin!==origin)return route.abort();
@@ -47,6 +48,7 @@ try {
   const clock=page.getByRole('timer');assert.match(await clock.innerText(),/^\d{2}:\d{2}$/);assert.equal(await clock.getAttribute('aria-live'),'off');
   const countdown=page.locator('[data-payment-countdown]');assert.match(await countdown.innerText(),/upload your receipt by.*PHT/i);
   const clockBox=await countdown.boundingBox(),summaryBox=await page.locator('.order-details').boundingBox();
+  const digits=await clock.boundingBox();assert(digits.y>=0&&digits.y+digits.height<=height,'The full countdown is visible on opening an order link');
   if(width<=950)assert(clockBox.y+clockBox.height<summaryBox.y,'The payment deadline precedes the order summary on smaller screens');
   else assert(clockBox.x>=summaryBox.x+summaryBox.width,'The timer sits with the payment options on desktop');
   assert.equal(await panel.getByRole('radio').count(),3);

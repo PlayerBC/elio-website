@@ -371,6 +371,13 @@ dialog.elio-commerce::backdrop{background: rgba(36, 26, 20, 0.42); backdrop-filt
 :where(.elio-commerce) .checkout-promo summary{cursor:pointer;font-weight:600;padding:10px 0;}
 :where(.elio-commerce) .checkout-promo[open] summary{margin-bottom:10px;}
 
+.elio-commerce > .order-title { margin-top:25px; }
+.payment-due-title .order-title-actions { display:flex; flex-wrap:wrap; gap:8px; }
+@media screen and (max-width:600px) {
+  .viewing-order:has(.payment-due-title) .shop-breadcrumb { display:none; }
+  .elio-commerce > .order-title.payment-due-title { margin:12px 0 14px; gap:10px; }
+}
+
 /* Put the active payment step first on phones and keep the desktop summary alongside it. */
 @media screen and (min-width:951px) {
   .order-layout.payment-due > aside { grid-column:2; grid-row:1; min-width:0; }

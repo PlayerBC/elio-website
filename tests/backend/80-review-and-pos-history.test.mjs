@@ -4,6 +4,13 @@ import {randomUUID} from 'node:crypto';
 export default async function({db,check,state}){
  const h=state.h,prefix='FLOW-'+randomUUID().slice(0,8);
  const query=(action,p,user=h.ids.staff)=>h.rawApi(action,p,user);
+ await check('The core dashboard exposes only backup health to owners and omits private Drive connection details',async()=>{
+  const status=await query('order_backup_status',{},h.ids.owner);
+  const owner=await query('admin_bootstrap',{scope:'core'},h.ids.owner);
+  assert.deepEqual(owner.backup_health,{state:status.state,last_success_at:status.last_success_at});
+  assert.equal((await query('admin_bootstrap',{scope:'core'})).backup_health,null);
+  assert.equal((await query('admin_bootstrap',{},h.ids.owner)).backup_health,null);
+ })();
  await check('POS history searches past the old 200-order boundary and paginates within the selected channel',async()=>{
   await db.query(`insert into elio.orders(id,reference,created_at,fulfillment_date,method,payment_status,fulfillment_status,data,idempotency_key,access_digest,access_encrypted,request_hash,payment_deadline)
    select gen_random_uuid(),$1||'-'||lpad(n::text,3,'0'),now()-n*interval '1 minute',current_date,'pickup','paid','completed',

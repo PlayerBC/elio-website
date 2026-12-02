@@ -30,7 +30,7 @@ async function make(width=1440){
    assert(payload.idempotency_key&&order.revision===payload.revision);
    order.delivery_tracking_url=payload.tracking_url;order.revision++;return ok(order);
   }
-  if(action==='admin_bootstrap'){if(data.bootstrapError)return fail(data.bootstrapError);return ok({role:data.role,products:[data.product,...data.flavors],categories:[],inventory:data.inventory,promos:[],zones:[],orders:[data.order,data.otherOrder,...(data.extraOrders||[])],settings:data.settings,staff:[],inventory_default:60,flavor_menus:{current_month:month+'-01',next_month:nextMonth+'-01',menus:data.menus},email_status:[]});}
+  if(action==='admin_bootstrap'){if(data.bootstrapError)return fail(data.bootstrapError);return ok({role:data.role,backup_health:data.backupHealth??null,products:[data.product,...data.flavors],categories:[],inventory:data.inventory,promos:[],zones:[],orders:[data.order,data.otherOrder,...(data.extraOrders||[])],settings:data.settings,staff:[],inventory_default:60,flavor_menus:{current_month:month+'-01',next_month:nextMonth+'-01',menus:data.menus},email_status:[]});}
   if(action==='set_fulfillment'){const order=[data.order,data.otherOrder,...(data.extraOrders||[])].find(o=>o.id===payload.order_id);assert(payload.idempotency_key);if(payload.revision!==order.revision)return fail({code:'P0001',message:'Order changed. Reload and review.'});order.fulfillment_status=payload.status;order.revision++;return ok(order);}
   if(action==='quote'){if(data.expiredPromo&&payload.promo_code)return fail({message:'This code has expired.',code:'P0001'});const discount=payload.promo_code?data.discount:0;return ok({...data.order,discount_cents:discount,total_cents:105000-discount,promo_snapshot:payload.promo_code?{code:payload.promo_code}:null});}
   if(action==='save_inventory'){if(data.mutationError)return fail(data.mutationError);for(const row of payload.rows){const old=data.inventory.find(i=>i.product_id===row.product_id&&i.date===row.date);if(old&&row.capacity<old.reserved)return fail({message:'Stock is reserved by another order.',code:'P0001'});if(old)Object.assign(old,row,{configured:true});else data.inventory.push({...row,remaining:row.capacity,reserved:0,configured:true});}return ok(data.inventory);}
@@ -148,6 +148,16 @@ try{
   await quick(page,'order2').click();data.otherOrder.fulfillment_status='completed';const mutations=data.calls.filter(c=>c.action==='set_fulfillment').length;await page.locator('#order-quick-panel [data-intent=progress]').click();await page.locator('#print-order').waitFor();assert.equal(await page.locator('.site-dialog').count(),0);assert.equal(data.calls.filter(c=>c.action==='set_fulfillment').length,mutations);await page.locator('#dialog-close').click();
   await quick(page,'order1').click();const release=hold(data,'get_order');await page.locator('#order-quick-panel [data-intent=progress]').click();await page.getByRole('heading',{name:'Opening order',exact:true}).waitFor();await page.locator('#dialog-close').click();release();await page.waitForTimeout(50);assert.equal(await page.locator('#admin-dialog').evaluate(el=>el.open),false);assert.equal(await page.locator('.site-dialog').count(),0);assert.equal(data.calls.filter(c=>c.action==='set_fulfillment').length,mutations);
   await page.screenshot({path:join(out,'orders-'+width+'.png'),fullPage:true});await finish(t,'AD05–07 task memory, keyboard/print selection, private proof, explicit payment/progress, closed/refunded rows, stale order and closed-dialog request '+width);
+ }
+ {
+  const t=await make(390),{page,data}=t;seed(data);
+  const previousWeek=new Date(Date.now()-7*86400000).toISOString(),warning=page.locator('#backup-warning');
+  data.backupHealth={state:'connected',last_success_at:previousWeek};
+  await admin(t);assert.equal(await warning.count(),0);
+  data.backupHealth.state='stale';await admin(t);await warning.getByRole('button',{name:'Open backup'}).waitFor();
+  assert.match(await warning.innerText(),/Last verified copy/);
+  data.role='staff';await admin(t);assert.equal(await warning.count(),0);
+  await finish(t,'Owner sees a delayed recovery copy, while a quiet week with no new changes raises no alert');
  }
  {
   const t=await make(390),{page,data}=t;seed(data);

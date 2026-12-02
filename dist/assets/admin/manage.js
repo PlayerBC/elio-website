@@ -310,15 +310,6 @@ const host=$('#pos-manager');
     mountOrderChecklists($('#order-checklists'), { api, today: manilaDate(), initialDate: state.filters.date });
   }
   if(heldSettings)$('[data-form=settings]').replaceWith(heldSettings);
-  const backupWarning=$('#backup-warning');
-  if(backupWarning)void api('order_backup_status').then(backup=>{
-    if(!backupWarning.isConnected||!backup?.enabled)return;
-    const last=Date.parse(backup.last_success_at||'');
-    if(!['error','stale'].includes(backup.state)&&!(last&&Date.now()-last>26*3600000))return;
-    backupWarning.className='notice danger';backupWarning.setAttribute('role','status');
-    backupWarning.innerHTML='<strong>Order backup needs attention</strong><p>'+esc(last?'Last verified copy: '+dateTime(backup.last_success_at):'The first copy is awaiting verification.')+'</p><button type="button" class="button button-secondary" data-view="backup">Open backup</button>';
-    backupWarning.hidden=false;
-  }).catch(()=>{});
   if(state.view==='overview'&&state.connected)void loadAttentionCalendar($('#workspace'),{api,esc,dateTime});
   if(state.view==='backup')mountBackup($('#backup-manager'),{api,owner:state.connected&&owner(),esc,money});
   if(state.view==='marketing')marketingController=mountMarketingInsights($('#marketing-insights-manager'),{api,owner:state.connected&&owner(),esc,money,today:manilaDate(),openOrder,openAffiliate(id){initialAffiliate=id;state.view='affiliates';render();}});
@@ -398,6 +389,8 @@ function analyticsView() {
 }
 function overviewView() {
   const today = manilaDate();
+  const backup = state.connected && owner() ? state.backup_health : null;
+  const warnBackup = backup && ['error', 'stale'].includes(backup.state);
   const todayOrders = state.scopedReads?null:state.orders.filter(o => o.fulfillment_date === today && isActiveFulfillment(o));
   const reviews = state.scopedReads?null:state.orders.filter(needsPaymentReview);
   const upcoming = state.scopedReads?state.reporting.overview_orders:state.orders.filter(isUpcomingOrder).sort((a, b) => a.fulfillment_date.localeCompare(b.fulfillment_date));
@@ -409,7 +402,7 @@ function overviewView() {
       ['Upcoming orders', state.scopedReads?state.reporting.order_summary.upcoming:upcoming.length, 'Open orders, including overdue'],
       ['Active products', activeProducts, 'Availability set by product and date']
     ].map(([title, value, note]) => `<div class="panel metric-card"><div class="metric-label">${title}<span aria-hidden="true">↗</span></div><div class="metric-value">${value}</div><div class="metric-note">${note}</div></div>`).join('')}</div>
-    ${state.connected&&owner()?'<div id="backup-warning" hidden></div>':''}
+    ${warnBackup ? `<div class="notice danger" id="backup-warning" role="status"><strong>Order backup needs attention</strong><p>${backup.last_success_at ? 'Last verified copy: ' + esc(dateTime(backup.last_success_at)) : 'The first copy is awaiting verification.'}</p><button type="button" class="button button-secondary" data-view="backup">Open backup</button></div>` : ''}
     ${state.connected?renderAttention(state,{esc,dateTime}):''}
     <section class="panel"><div class="section-heading"><h2>Coming out of the kitchen</h2><button class="button button-quiet" data-action="upcoming">View all →</button></div>${upcoming.length ? orderTable(upcoming.slice(0, 7), true) : empty('Your next bake starts here', 'Scheduled orders will appear here as customers check out. Set up your products and daily quantities to get started.')}</section>
     ${state.settings.paused ? '<p class="notice" style="margin-top:22px">New orders are paused. Existing order links and valid payment-proof uploads remain available.</p>' : ''}

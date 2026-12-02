@@ -12,7 +12,7 @@ export function limitedStaff(state){
   return state.role==='staff' && Array.isArray(state.staff_permissions) && !keys.every(key=>state.staff_permissions.includes(key));
 }
 export function canVisit(state,view){
-  if(state.role!=='staff'||!Array.isArray(state.staff_permissions))return true;
+  if(!limitedStaff(state))return true;
   if(view==='overview')return true;
   if(view==='orders')return staffHas(state,'orders')||staffHas(state,'payments');
   if(['calendar','production','checklist','analytics'].includes(view))return staffHas(state,'orders');

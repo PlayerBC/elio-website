@@ -136,10 +136,17 @@ export function mountCustomerCalendar(container, { value = '', settings = {}, me
     }
     clockTimer = setTimeout(refreshClock, Math.max(1, boundary - instant.getTime() + 5));
   };
-  const close = () => {
+  const finishClose = () => {
+    if (popup.open) return;
     clearTimeout(clockTimer);
-    if (popup.open) popup.close();
     trigger.setAttribute('aria-expanded', 'false');
+    const target = opener?.isConnected ? opener : trigger;
+    if (opener && !destroyed && returnFocus) target.focus({preventScroll:true});
+    opener = undefined;
+  };
+  const close = () => {
+    if (popup.open) popup.close();
+    finishClose();
   };
   const choose = date => {
     // Recheck at activation: a popup can remain open over midnight or settings updates.
@@ -163,11 +170,7 @@ export function mountCustomerCalendar(container, { value = '', settings = {}, me
     refreshClock();
   };
   trigger.addEventListener('click', () => open(), listener);
-  popup.addEventListener('close', () => {
-    clearTimeout(clockTimer);
-    trigger.setAttribute('aria-expanded', 'false');
-    if (!destroyed && returnFocus) (opener?.isConnected?opener:trigger).focus({preventScroll:true});
-  }, listener);
+  popup.addEventListener('close', finishClose, listener);
   popup.addEventListener('cancel', event => {
     event.preventDefault();
     close();

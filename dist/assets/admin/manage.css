@@ -362,3 +362,40 @@
 .team-permission-grid small,.team-rights-summary{display:block;margin-top:.25rem;color:var(--muted);line-height:1.4}
 .team-shortcuts{display:flex;flex-wrap:wrap;gap:.65rem}
 @media(max-width:600px){.team-permission-grid{grid-template-columns:minmax(0,1fr)}.team-list td:first-child{overflow-wrap:anywhere}.team-list .button{white-space:normal}}
+
+/* Keep the date picker, product names and touch steppers inside the order dialog. */
+[data-form="order-edit"] .edit-item-top {
+  grid-template-columns: minmax(0, 1fr) max-content auto;
+}
+[data-form="order-edit"] .field > :is(input, select, textarea) {
+  max-width: 100%;
+  min-inline-size: 0;
+}
+.edit-saved {
+  margin: 4px 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.edit-saved > strong { color: var(--muted); font-size: 11px; }
+.edit-saved .order-packing { display: block; margin-top: 4px; }
+.edit-saved .order-item-options { margin: 4px 0 0; padding-left: 16px; }
+.edit-options :is(h3, .field) { overflow-wrap: anywhere; }
+.edit-options .mix-fields { margin-bottom: 16px; }
+.edit-options > .field { line-height: 1.5; }
+@media (max-width: 560px) {
+  [data-form="order-edit"] .field-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  [data-form="order-edit"] .field input[type="date"] { min-height: 42px; }
+  [data-form="order-edit"] .edit-item-top {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  [data-form="order-edit"] .edit-item-top .field { margin: 0; }
+  [data-form="order-edit"] .edit-item-top .field:first-child { grid-column: 1 / -1; }
+  [data-form="order-edit"] .edit-item-top .icon-button { margin: 0; }
+  [data-form="order-edit"] .edit-item-top .field:nth-child(2),
+  [data-form="order-edit"] .mix-fields .field { flex-direction: row; align-items: center; gap: 10px; }
+  [data-form="order-edit"] .mix-fields { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  [data-form="order-edit"] .mix-fields .field { justify-content: space-between; margin: 0; }
+}

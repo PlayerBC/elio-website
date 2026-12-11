@@ -16,8 +16,8 @@ function fixture(){
 }
 const browser=await chromium.launch({executablePath:process.env.BROWSER_EXECUTABLE_PATH,headless:true});
 let currentTest;
-async function make(width=1440){
- const data=fixture(),context=await browser.newContext({viewport:{width,height:1000},serviceWorkers:'block',reducedMotion:'reduce'}),errors=[];
+async function make(width=1440,hasTouch=false){
+ const data=fixture(),context=await browser.newContext({viewport:{width,height:1000},hasTouch,serviceWorkers:'block',reducedMotion:'reduce'}),errors=[];
  await context.addInitScript(()=>{localStorage.setItem('elio-newsletter-popup-v1',JSON.stringify({state:'submitted',firstVisit:Date.now(),updatedAt:Date.now()}));localStorage.setItem('elio-analytics-choice-v1',JSON.stringify({value:'denied',expires:Date.now()+86400000}));});
  await context.exposeBinding('fixtureSession',()=>({data:{session:data.session,user:data.session?.user},error:null}));
  await context.exposeBinding('fixtureRpc',async(_,{action,payload={}})=>{
@@ -74,6 +74,98 @@ const consumeCloseActivation=page=>page.evaluate(()=>{
  const watcher=new CloseWatcher();watcher.addEventListener('cancel',event=>event.preventDefault());watcher.requestClose();watcher.destroy();
 });
 try{
+ for (const width of [320, 390, 430, 768, 1440]) {
+  const t = await make(width, width <= 768), {page, data} = t;
+  const flavors = ['Vanilla', 'Matcha', 'Hojicha', 'Gorgonzola'].map((label,i) => ({
+    id:label.toLowerCase(), label, surcharge_cents:i === 1 || i === 2 ? 2500 : 0, active:true
+  }));
+  const bag = {id:'insulated-bag', label:'Add an insulated bag with ice?', required_count:1, choices:[
+    {id:'yes', label:'Yes', surcharge_cents:4000}, {id:'no', label:'No', surcharge_cents:0}
+  ]};
+  Object.assign(data.product, {name:'Build your own trio', kind:'custom_box', price_cents:120000, option_groups:[
+    {id:'flavors',label:'Flavors per box',required_count:3,choices:flavors}, bag
+  ]});
+  const box = (counts, answer, price) => ({
+    product_id:'box', name:data.product.name, quantity:1, selections:{flavors:counts, [bag.id]:{[answer]:1}},
+    unit_price_cents:price, line_total_cents:price
+  });
+  const first = box({matcha:1,hojicha:1,gorgonzola:1}, 'no', 115000);
+  const second = box({matcha:2,vanilla:1}, 'yes', 119000);
+  first.selection_labels = [
+    ...flavors.slice(1).map(choice => ({group_id:'flavors', label:choice.label, quantity:1, surcharge_cents:choice.surcharge_cents})),
+    {group_id:bag.id, label:'No', quantity:1, surcharge_cents:0}
+  ];
+  Object.assign(data.order, {items:[first,second], payment_status:'paid', fulfillment_status:'confirmed',
+    subtotal_cents:234000, total_cents:234000, paid_amount_cents:234000});
+  await admin(t); await openOrder(page); await editOrder(page);
+  const editor = page.locator('[data-form=order-edit]');
+  const dateField = await editor.locator('[name=fulfillment_date]').boundingBox();
+  const method = await editor.locator('#edit-method').boundingBox();
+  assert(dateField.y + dateField.height < method.y || dateField.x + dateField.width < method.x, 'Date and method must not overlap');
+  const item = editor.locator('.edit-item').first();
+  const open = editor.getByRole('button',{name:'Choose a different configuration'});
+  await open.first().click();
+  const counts = row => row.locator('.mix-fields input').evaluateAll(inputs => inputs.map(input => Number(input.value)));
+  assert.deepEqual(await counts(item), [0,1,1,1]);
+  assert.match(await item.locator('.edit-saved').innerText(), /Matcha.*25\.00/);
+  assert.match(await item.locator('.edit-saved').innerText(), /Insulated · No/);
+  assert.equal(await item.locator('select[data-edit-value]').inputValue(),'no');
+  assert.match(await item.locator('.line-price').innerText(), /1,150\.00/);
+  await open.click();
+  const other = editor.locator('.edit-item').nth(1);
+  assert.deepEqual(await counts(other), [1,2,0,0]);
+  assert.equal(await other.locator('select[data-edit-value]').inputValue(), 'yes');
+  assert(await editor.evaluate(form => {
+    const dialog = form.closest('dialog');
+    if (dialog.scrollWidth > dialog.clientWidth + 1) return false;
+    return Array.from(form.querySelectorAll('.quantity-stepper')).every(control => {
+      const bounds = control.getBoundingClientRect();
+      return Array.from(control.children).every(child => {
+        const rect = child.getBoundingClientRect();
+        return rect.left >= bounds.left && rect.right <= bounds.right;
+      });
+    });
+  }), 'The dialog and every quantity stepper fit on screen');
+  if (width === 390) {
+    await editor.locator('[name=buyer_phone]').fill('09171112222');
+    await editor.locator('#save-order-edit').click();
+    await page.getByRole('heading',{name:'ELIO-SAMPLE',exact:true}).waitFor();
+    const changes = data.calls.find(c => c.action === 'edit_order').payload.changes;
+    assert(!Object.hasOwn(changes,'items'), 'Opening options alone must not reprice or rewrite the order');
+  } else {
+    await item.getByRole('button',{name:/Decrease Matcha/}).click();
+    await item.getByRole('button',{name:/Increase Hojicha/}).click();
+    await editor.locator('#save-order-edit').click();
+    await page.getByRole('heading',{name:'Confirm order changes'}).waitFor();
+    const edits = data.calls.find(c => c.action === 'preview_edit_order').payload.changes.items;
+    assert.deepEqual(edits[0].selections,{flavors:{hojicha:2,gorgonzola:1},[bag.id]:{no:1}});
+    assert.deepEqual(edits[1].selections,second.selections);
+    assert(!data.calls.some(c => c.action === 'edit_order'));
+    await page.getByRole('button',{name:'Confirm and save'}).click();
+    await page.getByRole('heading',{name:'ELIO-SAMPLE',exact:true}).waitFor();
+    assert.deepEqual(data.order.items,edits);
+  }
+  await finish(t,'order editor preserves each saved trio and packaging, and fits '+width+'px');
+ }
+ {
+  const t = await make(390, true), {page, data} = t;
+  data.product.option_groups = [
+    {id:'packing', label:'Packaging', required_count:1, choices:[{id:'new', label:'Paper bag', surcharge_cents:0}]}
+  ];
+  const saved = data.order.items[0];
+  saved.selections = {packing:{retired:1}};
+  saved.selection_labels = [{group_id:'packing', group:'Packaging', label:'Insulated bag + ice', quantity:1, surcharge_cents:4000}];
+  Object.assign(data.order, {payment_status:'paid', fulfillment_status:'confirmed', paid_amount_cents:105000});
+  await admin(t); await openOrder(page); await editOrder(page);
+  await page.locator('[data-action=change-edit-options]').click();
+  assert.equal(await page.locator('[name=selection_0_0]').inputValue(), '', 'A retired answer must not select the first current choice');
+  assert.match(await page.locator('.edit-saved').innerText(), /Insulated · Yes.*40\.00/);
+  await page.locator('[name=buyer_phone]').fill('09171112222');
+  await page.locator('#save-order-edit').click();
+  await page.getByRole('heading',{name:'ELIO-SAMPLE',exact:true}).waitFor();
+  assert(!Object.hasOwn(data.calls.find(c => c.action === 'edit_order').payload.changes, 'items'));
+  await finish(t,'retired answers stay on saved orders during unrelated corrections');
+ }
  {
   const t=await make(),{page,data}=t;Object.assign(data.order,{payment_status:'paid',fulfillment_status:'confirmed',paid_amount_cents:105000});await admin(t);await openOrder(page);
   await page.evaluate(()=>{const request=window.requestAnimationFrame,queued=[];window.requestAnimationFrame=callback=>{queued.push(callback);return queued.length;};window.finishDelayedFrame=()=>{window.requestAnimationFrame=request;queued.splice(0).forEach(callback=>callback(performance.now()));};});

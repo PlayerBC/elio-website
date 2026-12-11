@@ -838,12 +838,15 @@ function selectionParts(item) {
   return Object.entries(item.selections || {}).flatMap(([groupId, choices]) => Object.entries(choices).filter(([, count]) => Number(count) > 0).map(([choiceId, count]) => { const group = product?.option_groups?.find(g => g.id === groupId); const choice = group?.choices.find(c => c.id === choiceId); return `${choice?.label || choiceId} × ${count}${Number(choice?.surcharge_cents) > 0 ? ` (+${money(choice.surcharge_cents)} each; +${money(choice.surcharge_cents * count)} per unit)` : ''}`; }));
 }
 function selectionText(item) { return selectionParts(item).join(' · '); }
+function orderItemOptions(item, product, gift = false, formatSurcharge) {
+  const { flavors, insulated, extras } = orderItemDetails(item, product, formatSurcharge);
+  const choices = renderOrderFlavors(flavors, { products: state.products, esc, money: gift ? null : money });
+  return `${choices}${insulated ? `<small class="order-packing">Insulated · ${esc(insulated)}</small>` : ''}${extras.length ? `<ul class="order-item-options" aria-label="Product options">${extras.map(part => `<li>${esc(part)}</li>`).join('')}</ul>` : ''}`;
+}
 function itemTable(items, gift = false) {
   return `<div class="table-wrap"><table class="data-table order-items-table"><thead><tr><th>Product & flavors</th><th>Units</th><th>Unit price</th><th>Subtotal</th></tr></thead><tbody>${items.map(item => {
     const product = state.products.find(entry => entry.id === item.product_id);
-    const { flavors, insulated, extras } = orderItemDetails(item, product);
-    const choices = renderOrderFlavors(flavors, { products: state.products, esc, money: gift ? null : money });
-    return `<tr><td class="order-item-product"><strong class="order-item-name">${esc(item.name)}</strong>${choices}${insulated ? `<small class="order-packing">Insulated · ${esc(insulated)}</small>` : ''}${extras.length ? `<ul class="order-item-options" aria-label="Product options">${extras.map(part => `<li>${esc(part)}</li>`).join('')}</ul>` : ''}</td><td>${item.quantity}</td><td>${money(item.unit_price_cents)}</td><td>${money(item.line_total_cents ?? item.quantity * item.unit_price_cents)}</td></tr>`;
+    return `<tr><td class="order-item-product"><strong class="order-item-name">${esc(item.name)}</strong>${orderItemOptions(item, product, gift)}</td><td>${item.quantity}</td><td>${money(item.unit_price_cents)}</td><td>${money(item.line_total_cents ?? item.quantity * item.unit_price_cents)}</td></tr>`;
   }).join('')}</tbody></table></div>`;
 }
 
@@ -1016,20 +1019,68 @@ function captureEdit() {
   editDraft.recipient = { name: fieldValue(form, 'recipient_name'), phone: fieldValue(form, 'recipient_phone') };
   editDraft.address = { locality: fieldValue(form, 'locality'), line1: fieldValue(form, 'line1'), line2: fieldValue(form, 'line2'), postal_code: fieldValue(form, 'postal_code') };
   editDraft.instructions = fieldValue(form, 'instructions'); editDraft.delivery_cents = cents(fieldValue(form, 'delivery_fee')); editDraft.reason = fieldValue(form, 'reason');
-  editDraft.items.forEach((item, index) => { item.quantity = Number(fieldValue(form, `qty_${index}`)); const product = state.products.find(p => p.id === item.product_id); if (!product || item.preserve_configuration) return; (product.option_groups || []).forEach((group, gi) => { if (group.required_count === 1) { const choice = fieldValue(form, `selection_${index}_${gi}`); item.selections[group.id] = choice ? { [choice]: 1 } : {}; } else { item.selections[group.id] = Object.fromEntries(group.choices.map((choice, ci) => [choice.id, Number(fieldValue(form, `mix_${index}_${gi}_${ci}`))]).filter(([, count]) => count > 0)); } }); });
+  editDraft.items.forEach((item, index) => {
+    item.quantity = Number(fieldValue(form, `qty_${index}`));
+    if (item.preserve_configuration) return;
+    const product = state.products.find(p => p.id === item.product_id);
+    const selections = {};
+    let changed = false;
+    for (const [gi, group] of (product?.option_groups || []).entries()) {
+      const counts = {};
+      if (group.required_count === 1) {
+        const choice = fieldValue(form, `selection_${index}_${gi}`);
+        if (choice) counts[choice] = 1;
+      } else {
+        group.choices.forEach((choice, ci) => {
+          const count = Number(fieldValue(form, `mix_${index}_${gi}_${ci}`));
+          if (count > 0) counts[choice.id] = count;
+        });
+      }
+      selections[group.id] = counts;
+      const saved = item.selections[group.id] || {};
+      if (group.choices.some(choice => (counts[choice.id] || 0) !== Number(saved[choice.id] || 0))) changed = true;
+    }
+    // Opening the fields or editing contact details must retain even retired choices.
+    if (changed) item.selections = selections;
+  });
 }
 function startEditOrder() {
-  editDraft = clone({ fulfillment_date: activeOrder.fulfillment_date, method: activeOrder.method, buyer: activeOrder.buyer || {}, recipient: activeOrder.recipient || {}, address: activeOrder.address || {}, instructions: activeOrder.instructions || '', delivery_cents: activeOrder.delivery_cents || 0, items: activeOrder.items.map(item => ({ product_id: item.product_id, quantity: item.quantity, selections: item.selections || {}, preserve_configuration: true })), reason: '' });
+  editDraft = clone({ fulfillment_date: activeOrder.fulfillment_date, method: activeOrder.method, buyer: activeOrder.buyer || {}, recipient: activeOrder.recipient || {}, address: activeOrder.address || {}, instructions: activeOrder.instructions || '', delivery_cents: activeOrder.delivery_cents || 0, items: activeOrder.items.map((item, originalIndex) => ({ originalIndex, product_id: item.product_id, quantity: item.quantity, selections: item.selections || {}, preserve_configuration: true })), reason: '' });
   renderEditOrder();rememberOrderEditor();
+}
+function editOptionFields(item, index, groups) {
+  const choiceLabel = choice => {
+    const price = choice.surcharge_cents > 0 ? ' · +' + money(choice.surcharge_cents) : '';
+    return choice.label + price + (choice.active === false ? ' · unavailable' : '');
+  };
+  return groups.map((group, gi) => {
+    const selected = item.selections[group.id] || {};
+    if (group.required_count === 1) {
+      const current = group.choices.find(choice => Number(selected[choice.id]) > 0);
+      const choices = group.choices.map(choice => option(choice.id, choiceLabel(choice), current?.id)).join('');
+      const prompt = current ? '' : option('', 'Choose an answer', '');
+      return select(`selection_${index}_${gi}`, group.label, prompt + choices, 'data-edit-value');
+    }
+    const fields = group.choices.map((choice, ci) => input(
+      `mix_${index}_${gi}_${ci}`, choiceLabel(choice), selected[choice.id] || 0,
+      'number', `required min="0" max="${group.required_count}" step="1" data-edit-value`
+    ));
+    return `<h3>${esc(group.label)} · Choose ${group.required_count}</h3><div class="mix-fields">${fields.join('')}</div>`;
+  }).join('');
 }
 function editItemMarkup(item, index) {
   const product = state.products.find(p => p.id === item.product_id);
-  const original = activeOrder.items.find(i => configKey(i) === configKey(item)) || activeOrder.items.find(i => i.product_id === item.product_id);
+  const original = activeOrder.items[item.originalIndex];
   const groups = product?.option_groups || [];
-  const configuration = item.preserve_configuration
-    ? `<p class="muted"><strong>Saved configuration</strong><br>${esc(selectionText(original || item) || 'No additional options')}</p>${product && (groups.length || Object.keys(item.selections).length) ? `<button type="button" class="button button-quiet" data-action="change-edit-options" data-index="${index}">Choose a different configuration</button>` : ''}`
-    : groups.map((group, gi) => `<div><h3>${esc(group.label)} · ${group.required_count} selection${group.required_count === 1 ? '' : 's'} per unit</h3>${group.required_count === 1 ? select(`selection_${index}_${gi}`, 'Selected choice', group.choices.map(choice => option(choice.id, `${choice.label} (+${money(choice.surcharge_cents)})${choice.active === false ? ' · unavailable' : ''}`, Object.keys(item.selections[group.id] || {}).find(key => item.selections[group.id][key] > 0))).join(''), 'data-edit-value') : `<div class="mix-fields">${group.choices.map((choice, ci) => input(`mix_${index}_${gi}_${ci}`, `${choice.label} · +${money(choice.surcharge_cents)}`, item.selections[group.id]?.[choice.id] || 0, 'number', `required min="0" max="${group.required_count}" step="1" data-edit-value`)).join('')}</div>`}</div>`).join('');
-  return `<div class="edit-item"><div class="edit-item-top">${select(`product_${index}`, 'Product', `${product ? '' : option(item.product_id, original?.name || 'Archived product', item.product_id)}${state.products.filter(p => p.kind !== 'flavor' && (!p.deleted_at || p.id === item.product_id)).map(p => option(p.id, p.name + (p.active ? '' : ' (hidden)'), item.product_id)).join('')}`, `data-edit-product="${index}" required`)}${input(`qty_${index}`, 'Units', item.quantity, 'number', 'required min="1" max="9999" step="1" data-edit-value')}<button type="button" class="icon-button" data-action="remove-edit-item" data-index="${index}" aria-label="Remove item">×</button></div>${configuration}<p class="line-price" id="edit-price-${index}">${money(editItemPrice(item))} per unit · ${money(editItemPrice(item) * item.quantity)}</p></div>`;
+  const extraPrice = cents => cents > 0 ? ' +' + money(cents) : '';
+  const saved = original ? `<div class="edit-saved"><strong>Saved configuration</strong>${orderItemOptions(original, product, false, extraPrice) || '<div>No additional options</div>'}</div>` : '';
+  let options = '';
+  if (groups.length) {
+    options = item.preserve_configuration
+      ? `<button type="button" class="button button-quiet" data-action="change-edit-options" data-index="${index}">Choose a different configuration</button>`
+      : editOptionFields(item, index, groups);
+  }
+  return `<div class="edit-item"><div class="edit-item-top">${select(`product_${index}`, 'Product', `${product ? '' : option(item.product_id, original?.name || 'Archived product', item.product_id)}${state.products.filter(p => p.kind !== 'flavor' && (!p.deleted_at || p.id === item.product_id)).map(p => option(p.id, p.name + (p.active ? '' : ' (hidden)'), item.product_id)).join('')}`, `data-edit-product="${index}" required`)}${input(`qty_${index}`, 'Units', item.quantity, 'number', 'required min="1" max="9999" step="1" data-edit-value')}<button type="button" class="icon-button" data-action="remove-edit-item" data-index="${index}" aria-label="Remove item">×</button></div>${saved}<div class="edit-options">${options}</div><p class="line-price" id="edit-price-${index}">${money(editItemPrice(item))} per unit · ${money(editItemPrice(item) * item.quantity)}</p></div>`;
 }
 function renderEditOrder() {
   const d = editDraft;
@@ -1058,7 +1109,8 @@ function editChanges() {
 function validateEdit() {
   if (!editDraft.items.length) throw new Error('An order must contain at least one product. Use cancellation to close the order.');
   for (const item of editDraft.items) {
-    if (item.preserve_configuration) continue;
+    const original = activeOrder.items[item.originalIndex];
+    if (original && configKey(original) === configKey(item)) continue;
     const product = state.products.find(p => p.id === item.product_id);
     for (const group of product?.option_groups || []) {
       if (Object.values(item.selections[group.id] || {}).reduce((sum, count) => sum + Number(count), 0) !== group.required_count) throw new Error(`${product.name}: select exactly ${group.required_count} choices for ${group.label} per unit.`);
@@ -1263,7 +1315,16 @@ async function onAction(button) {
     case 'pos-receipt': await enterPOS(activeOrder.id,'receipt');break;
     case 'edit-order': if(['direct','in_person'].includes(activeOrder.order_source)){await enterPOS(activeOrder.id,'edit');}else startEditOrder(); break;
     case 'edit-contact': contactDialog(); break;
-    case 'change-edit-options': captureEdit(); { const item = editDraft.items[index]; const product = state.products.find(p => p.id === item.product_id); item.preserve_configuration = false; item.selections = newSelections(product); } renderEditOrder(); break;
+    case 'change-edit-options': {
+      const item = editDraft.items[index];
+      const product = state.products.find(p => p.id === item.product_id);
+      const fields = button.closest('.edit-options');
+      item.preserve_configuration = false;
+      fields.innerHTML = editOptionFields(item, index, product.option_groups);
+      fields.tabIndex = -1;
+      fields.focus({ preventScroll: true });
+      break;
+    }
     case 'add-edit-item': captureEdit(); { const product = state.products.find(p => p.active) || state.products[0]; editDraft.items.push({ product_id: product.id, quantity: product.min_quantity || 1, selections: newSelections(product) }); } renderEditOrder(); break;
     case 'remove-edit-item': captureEdit(); editDraft.items.splice(index, 1); renderEditOrder(); break;
     case 'print-order': await printOrderSlips(activeOrder, { products: state.products, settings: state.settings }); break;

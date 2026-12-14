@@ -11,7 +11,7 @@ import {deliveryFeeSummary,separateDeliveryPaid} from '../delivery-fee.js';
 import {mountAccounting, mountDeliveryAccounting} from './accounting-manager.js?v=category-filter-1';
 import {mountCalendar} from './calendar-manager.js?v=summary-1';
 import {mountMaintenance} from './maintenance-admin.js?v=bounded-start-1';
-import {mountWebsitePhotos} from './website-photos.js';
+import {mountWebsitePhotos} from './website-photos.js?v=intro-1';
 import {mountVoucherCampaigns} from './voucher-campaigns.js?v=email-copy-1';
 import {mountAffiliates} from './affiliates-admin.js?v=mobile-audit-1';
 import {monthRange} from './accounting.js?v=shared-categories-1';
@@ -335,7 +335,7 @@ const host=$('#pos-manager');
   if(state.view==='backup')mountBackup($('#backup-manager'),{api,owner:state.connected&&owner(),esc,money});
   if(state.view==='marketing')marketingController=mountMarketingInsights($('#marketing-insights-manager'),{api,owner:state.connected&&owner(),esc,money,today:manilaDate(),openOrder,openAffiliate(id){initialAffiliate=id;state.view='affiliates';render();}});
   if(state.view==='offers')voucherCampaignsController=mountVoucherCampaigns($('#voucher-campaigns-manager'),{owner:state.connected&&state.role==='owner'});
-  if(state.view==='website-photos')websitePhotosController=mountWebsitePhotos($('#website-photos-manager'),{owner:state.connected&&state.role==='owner'});
+  if(state.view==='website-photos')websitePhotosController=mountWebsitePhotos($('#website-photos-manager'),{owner:state.connected&&state.role==='owner',settings:state.settings,onSaved:settings=>{state.settings=settings}});
   unmountAnalyticsChart=state.view==='analytics'?mountAnalyticsChart($('#workspace')):()=>{};
   if(state.view==='calendar')calendarController=mountCalendar($('#order-calendar-manager'),{api,calendarConnection,role:state.role,connected:state.connected,openOrder,toast,esc,filters:state.calendarFilters});
   if(state.view==='maintenance')maintenanceController=mountMaintenance($('#maintenance-manager'),{owner:state.connected&&state.role==='owner'});
@@ -1352,7 +1352,7 @@ document.addEventListener('click', async event => {
   if(view&&!canVisit(state,view.dataset.view)){event.preventDefault();return;}
   if(view&&state.view==='pos'&&view.dataset.view!=='pos'&&posController&&!posController.canLeave())return;
   if(view&&state.view==='settings'&&view.dataset.view!==state.view&&!await settingsDraft.canLeave())return;
-  if(view && state.view==='website-photos' && view.dataset.view!==state.view){const manager=$('#website-photos-manager');if(manager?.dataset.busy==='true'){toast('Please wait for the photo to finish saving.');return;}if(manager?.dataset.dirty==='true'&&!await confirmDialog('Discard unsaved website photo changes?',{title:'Unsaved photos',confirmLabel:'Discard changes',cancelLabel:'Keep editing'}))return;}
+  if(view && state.view==='website-photos' && view.dataset.view!==state.view){const manager=$('#website-photos-manager');if(manager?.dataset.busy==='true'){toast('Please wait for the website changes to finish saving.');return;}if(manager?.dataset.dirty==='true'&&!await confirmDialog('Discard your unsaved website changes?',{title:'Unsaved website changes',confirmLabel:'Discard changes',cancelLabel:'Keep editing'}))return;}
   if(view && state.view==='maintenance' && view.dataset.view!==state.view){const manager=$('#maintenance-manager');if(manager?.dataset.busy==='true'){toast('Please wait for maintenance settings to save.');return;}if(manager?.dataset.dirty==='true'&&!await confirmDialog('Discard unsaved maintenance settings?',{title:'Unsaved maintenance settings',confirmLabel:'Discard changes',cancelLabel:'Keep editing'}))return;}
   if(view && state.view==='affiliates' && view.dataset.view!==state.view){
     const manager=$('#affiliates-manager');

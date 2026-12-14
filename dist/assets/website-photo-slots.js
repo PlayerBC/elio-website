@@ -35,14 +35,19 @@ export function websiteSharePath(path) {
  return path.replace(/\.[^.]+$/, path.endsWith('.jpg') ? '.jpeg' : '.jpg');
 }
 
-export async function readPublishedPhotos(config, {fetcher = fetch, timeout = 5000} = {}) {
+export async function readPublishedPhotos(config, options) {
+ return (await readPublishedWebsite(config,options)).photos;
+}
+
+export async function readPublishedWebsite(config, {fetcher = fetch, timeout = 5000} = {}) {
  const response = await fetcher(`${config.supabaseUrl}/rest/v1/rpc/shop_api`, {
   method:'POST', headers:{apikey:config.supabasePublishableKey,'Content-Type':'application/json'},
   body:JSON.stringify({p_action:'website_photos',p_payload:{},p_token:null}), cache:'no-store', signal:AbortSignal.timeout(timeout),
  });
  if (!response.ok) throw new Error('Website photos unavailable');
- const {photos} = await response.json();
- return publicPhotoRows(photos,config.supabaseUrl);
+ const {photos,homepage_intro} = await response.json();
+ const intro = typeof homepage_intro==='string' && [...homepage_intro].length<=240 ? homepage_intro.trim() : '';
+ return {photos:publicPhotoRows(photos,config.supabaseUrl),intro};
 }
 
 export function publicPhotoRows(photos,base) {

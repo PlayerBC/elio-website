@@ -12,15 +12,21 @@ const sdk=`export function createClient(){return {
  auth:{initialize:async()=>({error:null}),onAuthStateChange:()=>{},getSession:async()=>({data:{session:{user:{id:'${owner}',email:'owner@example.test'}}}}),getUser:async()=>({data:{user:{id:'${owner}'}}})},
  rpc:async(name,body)=>{try{return {data:await window.photoRpc(body)}}catch(error){return {error:{message:error.message}}}},
  storage:{from:bucket=>({upload:async(path,file)=>{await window.photoUpload({bucket,path,type:file.type,size:file.size,header:[...new Uint8Array(await file.slice(0,12).arrayBuffer())]});return {};},getPublicUrl:path=>({data:{publicUrl:'https://dzxyhckkkrzqpwpavngn.supabase.co/storage/v1/object/public/website-images/'+path}})})},functions:{invoke:async()=>({data:{}})}}};`;
+let settings={paused:false,edit_revision:13};
 async function rpc({p_action:a,p_payload:p={}}){
  if(a==='site_status')return {active:false,announce:false,server_time:new Date().toISOString()};
- if(a==='website_photos'){if(control.readGate)await control.readGate;if(control.failRead)throw Error('Temporary service failure');return {photos:structuredClone(photos)};}
+ if(a==='website_photos'){if(control.readGate)await control.readGate;if(control.failRead)throw Error('Temporary service failure');return {photos:structuredClone(photos),homepage_intro:settings.homepage_intro};}
+ if(a==='save_settings'){
+  assert.deepEqual(Object.keys(p.settings),['homepage_intro']);
+  if(p.expected_revision!==settings.edit_revision)throw Error('This record changed. Refresh and reopen before saving.');
+  settings={...settings,...p.settings,edit_revision:settings.edit_revision+1};return settings;
+ }
  if(a==='save_website_photo'){
   if(control.failSave){control.failSave=false;throw Error('Temporary save failure. Try again.');}
   if(p.revision!==photos[p.slot].revision)throw Error('This photo changed. Reload the saved photo before saving again.');
   const row={path:p.path,alt:p.path?p.alt:'',position_x:p.path?p.position_x:50,position_y:p.path?p.position_y:50,revision:p.revision+1};photos[p.slot]=row;return row;
  }
- if(a==='admin_bootstrap')return {role:'owner',products:[],categories:[],orders:[],inventory:[],promos:[],zones:[],settings:{paused:false},staff:[]};
+ if(a==='admin_bootstrap')return {role:'owner',products:[],categories:[],orders:[],inventory:[],promos:[],zones:[],settings:structuredClone(settings),staff:[]};
  if(a==='home_catalog')return {flavors:[],boxes:[]};
  if(a==='flavor_collection')return {flavors:[],monthly:[],next_monthly:[]};
  return {};
@@ -45,6 +51,24 @@ async function clearLayout(page){await page.evaluate(()=>document.fonts.ready);a
 try{
  const ctx=await context(1440),page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin+'/manage.html#website-photos');await page.getByRole('heading',{name:'Website photos',exact:true}).waitFor();await clearLayout(page);
+ const input=page.locator('#homepage-intro'),save=page.getByRole('button',{name:'Save introduction'});
+ assert.match(await input.inputValue(),/^Caramelized/);
+ await input.fill(' ');assert(await save.isDisabled());
+ const copy='Real cheesecake. <b>Still plain text</b> & fresh.';
+ await input.fill(copy);
+ await page.locator('[data-photo-page="story"]').click();await page.locator('[data-photo-page="home"]').click();
+ assert.equal(await input.inputValue(),copy);
+ await save.click();await page.getByText('Saved. Your introduction is published on the homepage.').waitFor();
+ assert.equal(settings.homepage_intro,copy);
+ const fresh=await context(390),guest=await fresh.newPage();
+ await guest.goto(origin+'/index.html');await guest.waitForFunction(copy=>document.querySelector('[data-homepage-intro]').textContent===copy,copy);
+ assert.equal(await guest.locator('[data-homepage-intro] b').count(),0);
+ await fresh.close();
+ const next='Our latest flavors';
+ await input.fill(next);await save.click();await page.getByText('Saved. Your introduction is published on the homepage.').waitFor();
+ await page.reload();assert.equal(await input.inputValue(),next);
+ await page.setViewportSize({width:320,height:740});await clearLayout(page);await page.setViewportSize({width:1440,height:1000});
+ checks.push('Owner saves only the introduction, a separate visitor sees it as plain text and a new edit survives refresh.');
  const card=()=>page.locator('[data-photo-slot="home_hero"]');
  assert.equal(await page.locator('[data-photo-slot]').count(),5);
  const png=await page.screenshot({clip:{x:0,y:0,width:600,height:400}});

@@ -33,3 +33,44 @@
 #checkout-newsletter .checkout-newsletter-terms{font-size:11px;color:#786858}
 #checkout-newsletter a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 #checkout-newsletter-status:empty{display:none}
+/* A short, photo-led welcome offer. Signup and dismissal rules live in newsletter.js. */
+.elio-newsletter-dialog:not(.is-welcome){width:min(800px,calc(100vw - 28px));max-height:94dvh;background:#fffbf5;border-radius:24px;border:0}
+.elio-newsletter-dialog:not(.is-welcome) .elio-newsletter-layout{grid-template-columns:43% minmax(0,1fr)}
+.elio-newsletter-dialog:not(.is-welcome) .elio-newsletter-photo{position:relative;overflow:hidden}
+.elio-newsletter-dialog:not(.is-welcome) .elio-newsletter-photo img{position:absolute;inset:0;width:100%;height:100%;min-height:0;object-fit:cover}
+.elio-newsletter-dialog .elio-newsletter-close{width:40px;height:40px;background:#fffbf5ed;top:12px;right:12px;border-color:#e0cfbb;font-size:23px}
+.elio-newsletter-dialog .elio-newsletter-close::after{content:"";position:absolute;inset:-3px}
+.elio-newsletter-dialog:not(.is-welcome) .elio-newsletter-copy{padding:42px 34px 32px}
+.elio-newsletter-dialog .elio-newsletter-eyebrow{font-size:12px;letter-spacing:.16em;color:#855635;margin:0 0 18px}
+.elio-newsletter-dialog .elio-newsletter-offer{font-size:34px;letter-spacing:-.025em;margin-bottom:16px}
+.elio-newsletter-dialog .elio-newsletter-offer strong{font-size:clamp(48px,5.6vw,67px);line-height:1.05;letter-spacing:-.035em;color:#935829}
+.elio-newsletter-dialog .elio-newsletter-intro{color:#674d3e;font-size:16px;line-height:1.48;margin:0 0 20px}
+.elio-newsletter-dialog .elio-newsletter-label{font-size:14px}
+.elio-newsletter-dialog .elio-newsletter-email{box-sizing:border-box;border-radius:9px;border:1px solid #d8c4ac;padding:10px 13px;background:white}
+.elio-newsletter-dialog .elio-newsletter-submit{border-radius:9px;background:#492c1f;border:0;font-size:15px;font-weight:500;min-height:46px}
+.elio-newsletter-dialog .elio-newsletter-submit:enabled:hover{background:#74462a}
+.elio-newsletter-dialog .elio-newsletter-consent-note{font-size:12px;line-height:1.5;margin:11px 0 16px}
+.elio-newsletter-dialog .elio-newsletter-links{font-size:12px;margin-top:15px}
+@media(max-width:660px){
+ .elio-newsletter-dialog:not(.is-welcome){max-width:430px;border-radius:21px}
+ .elio-newsletter-dialog:not(.is-welcome) .elio-newsletter-layout{grid-template-columns:minmax(0,1fr)}
+ .elio-newsletter-dialog:not(.is-welcome) .elio-newsletter-photo{height:clamp(118px,22dvh,210px)}
+ .elio-newsletter-dialog:not(.is-welcome) .elio-newsletter-copy{padding:22px clamp(18px,6vw,28px) 23px}
+ .elio-newsletter-dialog .elio-newsletter-eyebrow{margin-bottom:12px}
+ .elio-newsletter-dialog .elio-newsletter-offer{font-size:30px;margin-bottom:12px}
+ .elio-newsletter-dialog .elio-newsletter-intro{margin-bottom:16px}
+}
+@media(max-height:710px) and (max-width:660px){
+ .elio-newsletter-dialog:not(.is-welcome) .elio-newsletter-photo{height:clamp(90px,17dvh,122px)}
+ .elio-newsletter-dialog:not(.is-welcome) .elio-newsletter-copy{padding-block:16px}
+ .elio-newsletter-dialog .elio-newsletter-offer{font-size:27px}.elio-newsletter-dialog .elio-newsletter-offer strong{font-size:43px}
+ .elio-newsletter-dialog .elio-newsletter-intro{font-size:15px;margin-bottom:12px}
+ .elio-newsletter-dialog .elio-newsletter-eyebrow{margin-bottom:8px}
+ .elio-newsletter-dialog .elio-newsletter-consent-note,.elio-newsletter-dialog .elio-newsletter-links{margin-block:9px}
+}
+@media(prefers-reduced-motion:no-preference){
+ .elio-newsletter-dialog[open]:not(.is-closing){animation:elio-offer-entry .45s cubic-bezier(.22,.75,.2,1)}
+ .elio-newsletter-dialog[open]:not(.is-closing)::backdrop{animation:elio-offer-backdrop .36s ease}
+ @keyframes elio-offer-entry{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
+ @keyframes elio-offer-backdrop{from{opacity:0}to{opacity:1}}
+}

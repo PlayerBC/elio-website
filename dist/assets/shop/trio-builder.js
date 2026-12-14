@@ -50,7 +50,7 @@ export function trioBreakdown(line,product) {
   const row=(label,value)=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
   return `<dl class="trio-breakdown">${row('Trio base price',money(unit-extras))}${parts.map(part=>{
     const extra=Number(part.surcharge_cents||0);
-    if(part.group_id&&part.group_id!=='flavors')return row(part.group+' — '+part.label,extra?'+'+money(extra):'Included');
+    if(part.group_id&&part.group_id!=='flavors')return row(part.group+' — '+part.label,extra?'+'+money(extra):'');
     return row(`${part.quantity} × ${part.label}${extra?' (+'+money(extra)+' each)':''}`,extra?'+'+money(extra*part.quantity):'Included');
   }).join('')}${row('Box subtotal',money(unit))}${line.quantity>1?row(`${line.quantity} boxes`,money(line.line_total_cents??unit*line.quantity)):''}</dl>`;
 }

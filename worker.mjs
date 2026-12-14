@@ -1,18 +1,18 @@
 import {config} from './dist/assets/admin/config.js';
-import {readPublishedPhotos,sharePhotoSlots,websitePhotoUrl,websiteSharePath} from './dist/assets/website-photo-slots.js';
+import {readPublishedWebsite,sharePhotoSlots,websitePhotoUrl,websiteSharePath} from './dist/assets/website-photo-slots.js';
 import {publicPage,renderPhotoPage} from './lib/public-photo-page.mjs';
 
 export function createPhotoWorker(fetcher = fetch) {
  let snapshot, latest, nextRead = 0, readSequence = 0;
  const previews = new Map();
 
- async function publishedPhotos(fallback, refresh) {
+ async function publishedWebsite(fallback, refresh) {
   if (!refresh && Date.now() < nextRead) return latest || fallback;
   const sequence = ++readSequence;
   try {
-   const photos = await readPublishedPhotos(config,{fetcher,timeout:1800});
-   if (sequence === readSequence) { latest = photos; nextRead = Date.now()+15000; }
-   return photos;
+   const website = await readPublishedWebsite(config,{fetcher,timeout:1800});
+   if (sequence === readSequence) { latest = website; nextRead = Date.now()+15000; }
+   return website;
   } catch {
    if (sequence === readSequence) nextRead = Date.now()+3000;
    return latest || fallback;
@@ -59,9 +59,11 @@ export function createPhotoWorker(fetcher = fetch) {
      snapshot = await response.json();
     }
     const refresh = /\bno-(?:cache|store)\b|\bmax-age\s*=\s*0\b/i.test(request.headers.get('Cache-Control') || '');
-    const photos = url.searchParams.get('preview') === '1' ? {} : await publishedPhotos(snapshot.photos,refresh);
+    // Read the homepage on every visit so saving the intro never waits on the photo cache.
+    const {photos,intro} = url.searchParams.get('preview') === '1'
+      ? {photos:{}} : await publishedWebsite({photos:snapshot.photos},refresh || path==='/');
     const share = await shareFor(sharePhotoSlots[path],photos,snapshot.shares);
-    return new Response(renderPhotoPage(html,path,photos,share),{headers:resultHeaders});
+    return new Response(renderPhotoPage(html,path,photos,share,intro),{headers:resultHeaders});
    } catch {
     return new Response(html,{headers:resultHeaders});
    }

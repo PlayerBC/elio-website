@@ -1,5 +1,5 @@
 import {config} from './admin/config.js';
-import {photoSlots,readPublishedPhotos,websitePhotoUrl} from './website-photo-slots.js';
+import {photoSlots,readPublishedWebsite,websitePhotoUrl} from './website-photo-slots.js';
 
 const selector = '[data-website-photo]';
 const defaults = new Map(photoSlots.map(slot => [slot.id,slot]));
@@ -13,12 +13,27 @@ function readCache() {
 async function start() {
  const preview = new URLSearchParams(location.search).get('preview') === '1';
  const embedded = document.getElementById('elio-published-photos');
+ const paragraph = document.querySelector('[data-homepage-intro]');
+ const updateIntro = text => { if (paragraph && text && paragraph.textContent !== text) paragraph.textContent = text; };
+ async function refreshIntro() {
+  if (document.hidden || preview || !paragraph) return;
+  try { updateIntro((await readPublishedWebsite(config)).intro); } catch { /* Keep the last rendered copy. */ }
+ }
  let photos = {};
  if (embedded && !preview) {
   photos = JSON.parse(embedded.textContent);
+  if (paragraph && !paragraph.hasAttribute('data-published')) void refreshIntro();
  } else if (!preview && config.supabaseUrl && config.supabasePublishableKey) {
-  try { photos = await readPublishedPhotos(config); }
+  try {
+   const published = await readPublishedWebsite(config);
+   photos = published.photos;
+   updateIntro(published.intro);
+  }
   catch { photos = readCache(); }
+ }
+ if (paragraph && !preview) {
+  document.addEventListener("visibilitychange",refreshIntro);
+  window.addEventListener("pageshow",event=>{ if(event.persisted)void refreshIntro(); });
  }
  if (!preview) {
   try { localStorage.setItem(cacheKey,JSON.stringify(photos)); } catch {}

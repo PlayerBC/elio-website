@@ -30,11 +30,12 @@ const get=(page,ua='facebookexternalhit/1.1')=>new Request(origin+page,{headers:
 const live=structuredClone(photos);
 live.shop_hero=row(99,'Quote " and </script><img src=x>');
 const read=[];
+let intro = 'New this month. <b>ELIO</b> & const read=[];';
 const worker=createPhotoWorker(async(url,init)=>{
  read.push({url,init});
  if(init.method==='HEAD')return new Response(null,{headers:{'content-type':'image/jpeg'}});
  assert.deepEqual(JSON.parse(init.body),{p_action:'website_photos',p_payload:{},p_token:null});
- return Response.json({photos:live});
+ return Response.json({photos:live,homepage_intro:intro});
 });
 for(const agent of ['facebookexternalhit/1.1','Viber','Mozilla/5.0']){
  for(const [page,id] of Object.entries(sharePhotoSlots)){
@@ -52,12 +53,15 @@ for(const agent of ['facebookexternalhit/1.1','Viber','Mozilla/5.0']){
   }
  }
 }
-assert.equal(read.filter(r=>r.init.method==='POST').length,1);
+assert.equal(read.filter(r=>r.init.method==='POST').length,3);
 assert.equal(read.filter(r=>r.init.method==='HEAD').length,1);
+intro='A different paragraph on the next visit.';
+const second=await (await worker.fetch(get('/'),env)).text();
+assert.ok(second.includes(intro)&&!second.includes('New this month.'));
 live.home_hero=row(100,'Freshly published homepage');
 const refreshed=await worker.fetch(new Request(origin+'/',{headers:{'Cache-Control':'max-age=0'}}),env);
 assert.ok((await refreshed.text()).includes('src="'+websitePhotoUrl(live.home_hero.path,config.supabaseUrl)+'"'));
-assert.equal(read.filter(r=>r.init.method==='POST').length,2);
+assert.equal(read.filter(r=>r.init.method==='POST').length,5);
 assert.equal((await worker.fetch(new Request(origin+'/order',{method:'HEAD'}),env)).body,null);
 assert.equal(await (await worker.fetch(get('/manage'),env)).text(),'static');
 assert.equal(publicPage('/account'),null);

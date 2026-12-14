@@ -1,7 +1,17 @@
 import { config } from '../admin/config.js';
 import { mapPublicFlavors } from './flavor-content.js';
 
-// A single anonymous read: no auth session, inventory or private month assignments.
+// Keep both reads anonymous. The server determines the current month in Manila.
+async function readPublic(action) {
+  const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/shop_api`, {
+    method: 'POST', headers: { apikey: config.supabasePublishableKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_action: action, p_payload: {}, p_token: null }),
+    signal: AbortSignal.timeout(5000), cache: 'no-store', credentials: 'omit',
+  });
+  if (!response.ok) throw new Error('Homepage collection unavailable');
+  return response.json();
+}
+
 export async function loadHomeContent(content) {
   if (new URLSearchParams(location.search).get('preview') === '1') {
     content.homeBoxes = content.boxCollections.filter(box => !box.customizable);
@@ -10,32 +20,27 @@ export async function loadHomeContent(content) {
     content.homeLoaded = true;
     return content;
   }
-  content.homeBoxes = [];
-  content.homeCustomBox = null;
-  content.customBoxId = null;
-  content.monthlyMenu = [];
+  const [catalog, collection] = await Promise.allSettled([readPublic('home_catalog'), readPublic('flavor_collection')]);
+  const boxes = catalog.value;
+  const menu = collection.value;
+  content.homeLoaded = Array.isArray(boxes?.boxes);
+  content.homeBoxes = content.homeLoaded ? boxes.boxes : [];
+  content.homeCustomBox = boxes?.custom_box || null;
+  content.customBoxId = content.homeCustomBox?.id || boxes?.custom_box_id || null;
+
+  // Off-menu flavors stay discoverable by their existing deep links. A missing
+  // or unpublished lineup must never repopulate the grid with the archive.
+  const visible = Array.isArray(menu?.flavors) ? menu.flavors : Array.isArray(boxes?.flavors) ? boxes.flavors : [];
+  content.flavors = mapPublicFlavors(visible.filter(f => f?.id && f.name && !f.collection_hidden));
+  content.featuredOrder = [];
+  const current = Array.isArray(menu?.menus) && menu.current_month &&
+    menu.menus.find(m => m.month === menu.current_month && m.published === true);
+  const ids = new Set(Array.isArray(current?.flavor_ids) ? current.flavor_ids : []);
+  for (const f of visible) if (f && (f.active === false || f.in_rotation === false)) ids.delete(f.id);
+  content.homeLineup = content.flavors.filter(f => ids.has(f.productId));
+  content.monthlyMenu = content.homeLineup.map(f => f.id);
+  content.currentMenuShown = Boolean(current);
   content.nextMonthlyMenu = [];
-  content.currentMenuShown = false;
   content.nextMenuShown = false;
-  try {
-    const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/shop_api`, {
-      method: 'POST', headers: { apikey: config.supabasePublishableKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_action: 'home_catalog', p_payload: {}, p_token: null }),
-      signal: AbortSignal.timeout(5000), cache: 'no-store',
-    });
-    if (!response.ok) throw new Error('Homepage collection unavailable');
-    const data = await response.json();
-    if (!Array.isArray(data.flavors) || !Array.isArray(data.boxes)) throw new Error('Invalid homepage collection');
-    content.flavors = mapPublicFlavors(data.flavors, content.flavors);
-    content.featuredOrder = [];
-    content.homeBoxes = data.boxes;
-    content.homeCustomBox = data.custom_box || null;
-    content.customBoxId = content.homeCustomBox?.id || data.custom_box_id || null;
-    content.homeLoaded = true;
-  } catch {
-    // A failed request must not bring hidden or removed products back into view.
-    content.flavors = [];
-    content.homeLoaded = false;
-  }
   return content;
 }

@@ -1,7 +1,12 @@
 import { useId, useState } from "react";
 import { m, useReducedMotion } from "framer-motion";
-import { Clock, ShoppingBag } from "lucide-react";
+import { Clock, Package, ShoppingBag } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+interface FlavorPreview {
+  name: string;
+  photo?: { src: string; srcSet?: string; sizes?: string };
+}
 
 export interface MenuItem {
   id: string;
@@ -9,6 +14,8 @@ export interface MenuItem {
   price: string;
   fromPrice: boolean;
   quantityLabel: string;
+  flavors: FlavorPreview[];
+  mixLabel?: string;
   description?: string;
   prepTime?: string;
   notice?: string;
@@ -20,6 +27,19 @@ interface MenuItemCardProps {
   item: MenuItem;
   onAdd: (id: string) => void;
   className?: string;
+}
+
+function Flavor({ flavor }: { flavor: FlavorPreview }) {
+  const [failedPhoto, setFailedPhoto] = useState("");
+  const photo = flavor.photo?.src && flavor.photo.src !== failedPhoto ? flavor.photo : undefined;
+  return (
+    <span className="elio-menu-flavor">
+      <span aria-hidden="true" className="elio-menu-thumb">
+        {photo ? <img {...photo} alt="" loading="lazy" decoding="async" onError={() => setFailedPhoto(photo.src)} /> : flavor.name.charAt(0)}
+      </span>
+      {flavor.name}
+    </span>
+  );
 }
 
 export function MenuItemCard({ item, onAdd, className }: MenuItemCardProps) {
@@ -66,17 +86,29 @@ export function MenuItemCard({ item, onAdd, className }: MenuItemCardProps) {
         <span className="elio-menu-add" aria-hidden="true">Add</span>
       </span>
       <span className="elio-product-copy" id={descriptionId}>
-        <span className="elio-menu-price">
-          {item.fromPrice && <span className="elio-menu-from">From </span>}
-          {item.price}
+        <span className="elio-menu-heading">
+          <span className="elio-menu-name" aria-hidden="true">{item.name}</span>
+          <span className="elio-menu-price">
+            {item.fromPrice && <span className="elio-menu-from">From </span>}
+            {item.price}
+          </span>
         </span>
-        {item.quantityLabel && <span className="elio-menu-size">{item.quantityLabel}</span>}
-        <span className="elio-menu-name" aria-hidden="true">{item.name}</span>
-        {item.description && <span className="elio-product-description">{item.description}</span>}
-        {item.prepTime && (
-          <span className="elio-menu-prep">
-            <Clock size={14} strokeWidth={1.6} aria-hidden="true" />
-            {item.prepTime}
+        {item.flavors.length ? (
+          <span className="elio-menu-flavors">
+            {item.flavors.map((flavor, i) => <Flavor key={i} flavor={flavor} />)}
+          </span>
+        ) : item.mixLabel ? (
+          <span className="elio-menu-mix"><Package size={17} strokeWidth={1.5} aria-hidden="true" />{item.mixLabel}</span>
+        ) : item.description && <span className="elio-product-description">{item.description}</span>}
+        {(item.quantityLabel || item.prepTime) && (
+          <span className="elio-menu-info">
+            {item.quantityLabel && <span className="elio-menu-size">{item.quantityLabel}</span>}
+            {item.prepTime && (
+              <span className="elio-menu-prep">
+                <Clock size={14} strokeWidth={1.6} aria-hidden="true" />
+                {item.prepTime}
+              </span>
+            )}
           </span>
         )}
         {item.notice && <span className="availability unavailable">{item.notice}</span>}

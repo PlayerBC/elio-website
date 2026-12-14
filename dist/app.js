@@ -2,17 +2,6 @@
   'use strict';
   if (location.hash === '#story') { location.replace('story.html'); return; }
   const menuToggle = document.querySelector('.menu-toggle');
-  const mobileNav = document.querySelector('#mobile-nav');
-  function closeMenu() { menuToggle.setAttribute('aria-expanded', 'false'); menuToggle.setAttribute('aria-label', 'Open navigation'); mobileNav.hidden = true; }
-  menuToggle.addEventListener('click', () => {
-    const opening = menuToggle.getAttribute('aria-expanded') !== 'true';
-    menuToggle.setAttribute('aria-expanded', String(opening));
-    menuToggle.setAttribute('aria-label', opening ? 'Close navigation' : 'Open navigation');
-    mobileNav.hidden = !opening;
-  });
-  mobileNav.addEventListener('click', (event) => { if (event.target.closest('a')) closeMenu(); });
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !mobileNav.hidden) { closeMenu(); menuToggle.focus(); } });
-  matchMedia('(min-width: 1001px)').addEventListener('change', (event) => { if (event.matches) closeMenu(); });
 
   await window.ELIO_CONTENT_READY;
   const { closeFlavorOnBackdrop } = await import('./assets/shop/flavor-details.js');
@@ -30,12 +19,20 @@
   const catalog = [...new Set([...featuredOrder, ...flavors.map((flavor) => flavor.id)])].map(byId).filter(Boolean);
   const track = document.querySelector('#featured-products');
   const renderSlide = (flavor, index, copy = false) => `<div class="flavor-slide" data-flavor-index="${index}"${copy ? ' data-carousel-copy aria-hidden="true"' : ` role="group" aria-roledescription="slide" aria-label="${escape(flavor.name)}, ${index + 1} of ${catalog.length}"`}><a class="product-card" href="#flavor-${escape(flavor.id)}"${copy ? ' tabindex="-1"' : ''} aria-label="Discover ${escape(flavor.name)}: ${escape(flavor.line)}${!isAvailable(flavor) ? ' — currently unavailable' : ''}">${photo(flavor)}<div class="product-label"><h3>${escape(flavor.name)}</h3><span class="product-arrow" aria-hidden="true">→</span></div><p class="product-line">${escape(flavor.line)}</p>${availability(flavor)}</a></div>`;
-  const { mountFlavorCarousel } = await import('./assets/shop/flavor-carousel.js?v=return-2');
-  const { holdForDetails, returnFromDetails } = mountFlavorCarousel({
-    track, carousel: document.querySelector('.flavor-carousel'), catalog, renderSlide,
-    carouselStatus: document.querySelector('#carousel-status'),
-    emptyMessage: window.ELIO_CONTENT.homeLoaded ? 'More little discoveries to come.' : 'Our flavors couldn’t load just now. Please try again shortly.',
-  });
+  let holdForDetails, returnFromDetails;
+  if (window.ELIO_CONTENT.homeLineup) {
+    const { mountHomeLineup } = await import('./assets/shop/home-lineup.js');
+    mountHomeLineup(window.ELIO_CONTENT.homeLineup);
+    returnFromDetails = link => link?.focus({ preventScroll: true });
+  } else {
+    // The offline catalog preview has no published monthly schedule.
+    const { mountFlavorCarousel } = await import('./assets/shop/flavor-carousel.js?v=return-2');
+    ({ holdForDetails, returnFromDetails } = mountFlavorCarousel({
+      track, carousel: document.querySelector('.flavor-carousel'), catalog, renderSlide,
+      carouselStatus: document.querySelector('#carousel-status'),
+      emptyMessage: window.ELIO_CONTENT.homeLoaded ? 'More little discoveries to come.' : 'Our flavors couldn’t load just now. Please try again shortly.',
+    }));
+  }
 
   const dialog = document.querySelector('#detail-dialog');
   const content = document.querySelector('#dialog-content');
@@ -62,7 +59,7 @@
     const flavor = location.hash.startsWith('#flavor-') && byId(location.hash.slice(8));
     if (flavor) {
       const source = trigger?.hash === location.hash ? trigger.querySelector('.product-photo') : null;
-      if (source && !dialog.open) holdForDetails();
+      if (source && !dialog.open) holdForDetails?.();
       flavorDialog.open(flavor, source);
       return;
     }

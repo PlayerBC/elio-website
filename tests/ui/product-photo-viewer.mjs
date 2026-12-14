@@ -153,7 +153,55 @@ async function checkBoxCards(width,touch){
  await finish(t);
  check('Catalog card price, new box, Add, popup, and basket confirmation at '+width);
 }
+async function checkBoxTray(width,height){
+ const t=await make(width,true),{page,data}=t;
+ await page.setViewportSize({width,height});
+ const [mix,single]=data.catalog.products;
+ const flavors=Array.from({length:8},(_,i)=>({...data.catalog.flavors[0],id:'piece-'+i,slug:'piece-'+i,name:'Flavor '+i,photos:[photo('square')]}));
+ const recipe=[flavors[0].id,flavors[3].id,flavors[0].id];
+ data.catalog.flavors=flavors;
+ data.catalog.inventory=flavors.map(f=>({product_id:f.id,date,available:true,capacity:12,remaining:12}));
+ data.catalog.products=[
+  {...single,box_flavors:recipe,flavor_contents:[{product_id:recipe[0],quantity:2},{product_id:recipe[1],quantity:1}],photos:[photo('landscape')]},
+  mix
+ ];
+ await menu(page);
+ const fixed=page.locator('[data-product="single"]');
+ assert.deepEqual(await fixed.locator('.elio-menu-flavor').allTextContents(),['Flavor 0','Flavor 3','Flavor 0']);
+ assert.equal(await fixed.locator('.elio-menu-thumb img').count(),3);
+ await openProduct(page,'single');
+ assert.equal(await page.locator('.inside-box img').count(),3);
+ const withinDialog=selector=>page.locator(selector).evaluate(el=>{
+  const box=el.getBoundingClientRect(),head=document.querySelector('#product-dialog .modal-head').getBoundingClientRect();
+  const footer=document.querySelector('.product-dialog-bottom').getBoundingClientRect();
+  return box.height>0&&box.top>=head.bottom-1&&box.bottom<=footer.top+1&&footer.bottom<=innerHeight+1;
+ });
+ assert(await withinDialog('.product-photo-frame'),'The fixed box photo is visible on opening');
+ await page.keyboard.press('Escape');await productClosed(page);
+ await openProduct(page);
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ const tile=page.locator('[data-trio-add="piece-7"]');
+ await tile.evaluate(el=>el.scrollIntoView({block:'end',behavior:'instant'}));
+ assert(await withinDialog('.ep-scene'),'The open box stays above the choices when scrolling');
+ const landing=await tile.evaluate(el=>{
+  el.click();
+  const ghost=document.querySelector('.ep-ghost'),flight=ghost.getAnimations()[0];
+  flight.pause();flight.currentTime=flight.effect.getTiming().duration;
+  const moving=ghost.getBoundingClientRect(),slot=document.querySelector('[data-position="0"] .ep-piece').getBoundingClientRect();
+  flight.finish();
+  return Math.hypot(moving.left-slot.left,moving.top-slot.top);
+ });
+ assert(landing<1,'The moving cake lands in the first empty slot after scrolling');
+ await page.locator('.ep-ghost').waitFor({state:'detached'});
+ await page.emulateMedia({reducedMotion:'reduce'});
+ await tile.tap();
+ assert.equal(await page.locator('.ep-ghost').count(),0);
+ assert.equal(await page.locator('[data-trio-flavor="piece-7"]').count(),2);
+ await finish(t);
+ check('Real card contents, full box, scrolled Tap to Fill and reduced motion '+width+'×'+height);
+}
 try{
+ for(const [width,height] of [[320,568],[390,844],[568,320]])await checkBoxTray(width,height);
  for(const [width,touch] of [[320,true],[390,true],[768,true],[1440,false]])await checkBoxCards(width,touch);
  for(const width of [320,390,1440]){
   const t=await make(width),{page}=t;await menu(page);await openProduct(page);await fit(page,'landscape');

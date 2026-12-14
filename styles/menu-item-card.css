@@ -2,6 +2,7 @@
 @reference "tailwindcss";
 
 .elio-menu-card {
+  container-type: inline-size;
   cursor: pointer;
   box-shadow: 0 2px 6px #3d251c0a;
 }
@@ -40,29 +41,90 @@
   letter-spacing: .05em;
   transition: opacity .18s ease, transform .2s ease, background-color .18s ease, color .18s ease;
 }
-.elio-menu-price {
-  font-size: 19px;
-  font-weight: 700;
-  line-height: 1.25;
-  font-variant-numeric: tabular-nums;
+.elio-menu-card .elio-product-copy {
+  gap: 5px;
+  padding: 17px clamp(14px,1.44vw,22px) 18px;
+  align-self: stretch;
 }
-.elio-menu-from, .elio-menu-size, .elio-menu-prep { color: var(--muted); }
-.elio-menu-from { font-size: 12px; font-weight: 500; }
-.elio-menu-size { margin-top: 4px; font-size: 12px; }
+.elio-menu-heading, .elio-menu-info, .elio-menu-mix, .elio-menu-flavors, .elio-menu-flavor, .elio-menu-prep {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.elio-menu-heading {
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.elio-menu-price {
+  font: 600 16px/1.3 Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .elio-menu-name {
-  margin-top: 10px;
-  font: 600 16px/1.35 Arial, sans-serif;
+  font: 400 27px/1.08 var(--serif);
+  letter-spacing: -.02em;
   overflow-wrap: anywhere;
 }
-.elio-menu-prep {
-  @apply flex items-center gap-1.5;
-  margin-top: auto;
-  padding-top: 14px;
-  font-size: 12px;
-  line-height: 1.4;
+.elio-menu-info, .elio-menu-mix, .elio-menu-from {
+  color: #6f5b4d;
+  font: 400 13px/1.4 Arial, sans-serif;
 }
-.elio-menu-prep svg { flex-shrink: 0; }
+.elio-menu-info {
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: auto;
+  padding-top: 11px;
+  border-top: 1px solid #eaddce;
+}
+.elio-menu-size:not(:last-child) {
+  padding-right: 12px;
+  border-right: 1px solid var(--line);
+}
+.elio-menu-prep svg, .elio-menu-mix svg { flex-shrink: 0; }
+.elio-menu-flavors, .elio-menu-mix {
+  flex-wrap: wrap;
+  margin: 8px 0 10px;
+  min-height: 30px;
+  gap: 8px 12px;
+}
+.elio-menu-mix { flex-wrap: nowrap; }
+.elio-menu-flavor {
+  min-width: 0;
+  gap: 5px;
+  font: 13px/1.35 Arial, sans-serif;
+  color: #5a4030;
+  overflow-wrap: anywhere;
+}
+.elio-menu-thumb {
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  background: #eee3d4;
+  overflow: hidden;
+  font: 18px/1 var(--serif);
+}
+.elio-menu-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .elio-menu-card .availability { font-size: 12px; }
+@container (max-width: 325px) {
+  .elio-menu-heading { flex-direction: column; gap: 7px; }
+  .elio-menu-flavors {
+    display: grid;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    align-items: start;
+    gap: 3px;
+  }
+  .elio-menu-flavor { flex-direction: column; text-align: center; font-size: 12px; }
+  .elio-menu-thumb { width: 34px; height: 34px; }
+  .elio-menu-mix { min-height: 56px; }
+}
+@media (max-width: 370px) {
+  .elio-menu-name { font-size: 24px; }
+}
 
 @media (min-width: 701px) and (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
   .elio-menu-card:not(:hover):not(:focus-visible) .elio-menu-add {

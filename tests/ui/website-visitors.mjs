@@ -26,6 +26,7 @@ try {
         const {p_action:action}=route.request().postDataJSON();let data;
         if(action==='admin_bootstrap')data={role:'owner',orders:[],products:[],categories:[],inventory:[],zones:[],staff:[],promos:[],settings:{paused:false}};
         else if(action==='site_status')data={active:false,uploads_paused:false,announce:false,server_time:new Date().toISOString()};
+        else if(action==='calendar_list')data={orders:[],connection:{connected:false}};
         else throw Error('Unexpected action '+action);
         return route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
       }

@@ -6,6 +6,13 @@ const money = cents => new Intl.NumberFormat('en-PH', {style:'currency',currency
 // The box selection is deliberately manual. Only the separate flavor strip drifts.
 export function mountHomeBoxes(content) {
   const region = document.querySelector('#home-boxes');
+  const price = document.querySelector('[data-trio-price]');
+  const base = content.homeCustomBox?.price_cents;
+  if (price && Number.isSafeInteger(base) && base > 0) {
+    price.textContent = 'From ' + money(base).replace(/\.00$/, '') + ' per trio';
+    price.hidden = false;
+  }
+  if (!content.homeLineup) document.querySelector('.home-hero')?.classList.add('is-still');
   const viewport = region.querySelector('[data-box-viewport]');
   const controls = region.querySelector('[data-box-controls]');
   const status = region.querySelector('[data-box-status]');
@@ -36,6 +43,7 @@ export function mountHomeBoxes(content) {
   function makePage() {
     const page = document.createElement('div');
     page.className = 'home-box-page';
+    page.style.setProperty('--home-count', Math.min(pageSize, boxes.length));
     page.innerHTML = visibleBoxes().map(box => card(box)).join('');
     return page;
   }

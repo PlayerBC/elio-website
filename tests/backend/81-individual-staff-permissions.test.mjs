@@ -87,6 +87,8 @@ export default async function({db,check,state}){
       const payload={order_id:pending,revision:(await h.order(pending)).revision,idempotency_key:randomUUID()};
       for(const key of ['orders','pos','stock']){await save([key]);await denied(api('approve_payment',payload));await denied(api('reject_payment',{...payload,reason:'test'}));}
       await save(['payments']);const saved=await api('approve_payment',payload);assert.equal(saved.payment_status,'paid');assert.equal(saved.buyer,undefined);
+      const history=await db.query("select actor from elio.history where order_id=$1 and action='approve_payment'",[pending]);
+      assert.deepEqual(history.rows,[{actor}]);
       await denied(get(pending));await denied(h.service('authorize_proof_read',{user_id:actor,order_id:pending}));
       await api('save_staff',{email,role:'none',expected:{role:'staff',permissions:['payments']}},h.ids.owner);
       await denied(api('admin_bootstrap'));assert.equal((await get(buyerOwned)).id,buyerOwned);

@@ -19,7 +19,7 @@ import {deliveryReceiptSection,bindDeliveryReceipt} from './delivery-receipt.js'
 import {getNewsletterSettings,subscribeNewsletter} from './newsletter.js';
 import {deliveryFeeSummary,separateDeliveryPaid} from '../delivery-fee.js';
 import {renderPaymentOptions,bindPaymentOptions} from '../payment-options.js?v=method-picker-1';
-import { insideBox, boxDetails, minimumOrderAmount, productDialogHeader, productPreparation, productPurchaseRow } from './box-details.js';
+import { boxPieces, insideBox, boxDetails, minimumOrderAmount, productDialogHeader, productPreparation, productPurchaseRow } from './box-details.js';
 import { pickupProofSection, bindPickupProof } from '../pickup-proof.js';
 import {renderOrderTracking} from './order-tracking.js';
 import { sortProducts, productCategoryIds } from '../admin/catalog-ordering.js';
@@ -115,14 +115,19 @@ function earliestFor(p){if(state.method==='delivery'&&p.pickup_only===true)retur
 function menuItem(product){
  const status=displayAvailability(product);
  const isCustom=product.kind==='custom_box';
+ const flavors=boxPieces(product,catalog.flavors).map(f=>{
+   const raw=f.photos?.[0],src=productPhotoUrl(raw);
+   return {name:f.name,photo:src?{src,...responsiveImageProps(raw,'34px')}:undefined};
+ });
  const pieces=isCustom?product.option_groups?.find(group=>group.id==='flavors')?.required_count
-   :product.flavor_contents?.reduce((total,flavor)=>total+Number(flavor.quantity||0),0);
+   :product.flavor_contents?.reduce((total,flavor)=>total+Number(flavor.quantity||0),0)||flavors.length;
  const photo=product.photos?.[0],src=productPhotoUrl(photo);
  const days=Number(product.lead_days);
  let prepTime=days>0?`${days} production day${days===1?'':'s'}`:'';
  if(allowsSameDay(product))prepTime=!state.fulfillment_date&&status.available?status.reason:'Same-day eligible';
  return {
-   id:product.id,name:product.name,description:product.description,
+   id:product.id,name:product.name,description:product.description,flavors,
+   mixLabel:isCustom&&pieces?`Choose any ${pieces}, including repeats`:'',
    price:money(product.price_cents),fromPrice:isCustom,
    quantityLabel:pieces>0?`Box of ${pieces}`:'',
    prepTime,notice:status.available?'':status.reason,label:visibleProductLabel(product.label),
@@ -133,7 +138,7 @@ let boxGrid=null,mountBoxGrid;
 function unmountBoxGrid(){boxGrid?.unmount();boxGrid=null;}
 function placeholder(){return '<div class="empty-state" aria-label="Product photo coming soon"><div class="empty-icon">'+icon+'</div><small>Fresh from our kitchen</small></div>'}
 async function renderShop(){
-  if(!mountBoxGrid)({mountBoxGrid}=await import('./menu-item-card.js?v=1'));
+  if(!mountBoxGrid)({mountBoxGrid}=await import('./menu-item-card.js?v=flavor-cards-1'));
   if(new URLSearchParams(location.hash.slice(1)).get('order'))return;
   unmountBoxGrid();
   quickCart.close({restoreFocus:false});
@@ -230,10 +235,11 @@ function openProduct(id){
   const p=catalog.products.find(p=>p.id===id),dialog=$('#product-dialog'),a=displayAvailability(p);
   const draft=productDraftStore.read(p,state.fulfillment_date,catalog.inventory),selected=draft?.selected||Object.fromEntries((p.option_groups||[]).map(g=>[g.id,{}]));
   const header=productDialogHeader(demo),preparation=productPreparation(p,earliestFor(p));
+  const schedule=()=>state.fulfillment_date?`${formatDate(state.fulfillment_date)} · ${statusLabel(state.method)}`:'';
   if(isCustomTrio(p)){
     trioView=mountTrioBuilder(dialog,{
       read:()=>{const current=catalog.products.find(item=>item.id===id)||p;return {product:current,products:catalog.products,items:state.items,inventory:catalog.inventory,settings:catalog.settings,date:state.fulfillment_date,paused:catalog.settings.paused,availability:displayAvailability(current)};},
-      header,preparation,draft,save:(choices,quantity,slots)=>productDraftStore.save(id,choices,quantity,slots),
+      header,preparation,draft,schedule,save:(choices,quantity,slots)=>productDraftStore.save(id,choices,quantity,slots),
       commit:(choices,quantity)=>addConfiguredBox(p,choices,quantity),
       close:productRoutes.close,chooseDate:button=>customerCalendar?.open(button),retry:loadInventory,verify:()=>configured?loadInventory():true
     });
@@ -243,7 +249,23 @@ function openProduct(id){
     return;
   }
   const questions=boxQuestions(p),otherGroups=(p.option_groups||[]).filter(g=>!questions.some(q=>q.id===g.id));
-  dialog.innerHTML=`${header}<div class="modal-content"><div class="product-dialog-layout"><div>${p.photos?.length?'<div data-product-gallery></div>':placeholder()}${preparation}</div><div><h2 id="product-title">${esc(p.name)}</h2>${allowsSameDay(p)?'<div class="notice">Same-day orders are available before our order cutoff, subject to stock and pickup or delivery availability. Every product in your basket must be eligible for same-day orders.</div>':''}${p.pickup_only===true?'<div class="notice">This product is available for pickup only. Orders containing it must be collected from the kitchen.</div>':''}<p class="muted product-description">${esc(p.description)}</p>${insideBox(p,catalog.flavors)}<div class="product-price" id="detail-price">${money(p.price_cents)}</div>${boxQuestionFields(questions,selected,{esc,money})}${otherGroups.map((g,gi)=>`<fieldset class="option-group"><legend>${esc(g.label)} <small class="muted">· Choose ${g.required_count}</small></legend>${g.choices.filter(c=>c.active!==false&&flavorStock(c,state.fulfillment_date,catalog.inventory)>0).map(c=>`<div class="option-choice">${g.required_count===1?`<label><input type="radio" name="group-${gi}" data-group="${esc(g.id)}" data-choice="${esc(c.id)}" value="1"> ${esc(c.label)}</label>`:`<label for="choice-${esc(g.id)}-${esc(c.id)}">${esc(c.label)}</label>`}<span class="option-choice-controls"><small>${c.surcharge_cents?'+'+money(c.surcharge_cents):money(0)}</small>${g.required_count!==1?`<span class="option-stepper"><button type="button" data-option-delta="-1" aria-label="Decrease ${esc(c.label)} quantity" disabled>&minus;</button><input id="choice-${esc(g.id)}-${esc(c.id)}" class="option-count" type="number" inputmode="numeric" min="0" max="${g.required_count}" value="0" step="1" data-group="${esc(g.id)}" data-choice="${esc(c.id)}" aria-label="${esc(c.label)} quantity"><button type="button" data-option-delta="1" aria-label="Increase ${esc(c.label)} quantity">+</button></span>`:''}</span></div>`).join('')}<div class="muted" data-group-count="${esc(g.id)}" aria-live="polite" aria-atomic="true" style="font-size:11px;margin-top:8px">0 of ${g.required_count} selected</div></fieldset>`).join('')}${a.available && state.fulfillment_date ? '' : `<div class="notice ${a.available?'':'danger'}" style="margin-top:20px">${a.available?'Choose your fulfillment date in the menu to check availability.':esc(a.reason)}</div>`}<div id="product-error" role="alert"></div>${productPurchaseRow()}${boxDetails(p)}</div></div></div>`;
+  dialog.innerHTML=`${header}<div class="modal-content">
+    <div class="product-dialog-layout fixed-layout">
+      <div class="product-visual">
+        ${p.photos?.length?'<div data-product-gallery></div>':placeholder()}
+        ${preparation}
+      </div>
+      <div class="product-options">
+        <div class="product-intro">
+          <h2 id="product-title">${esc(p.name)}</h2>
+          <div class="product-summary"><span class="product-price" id="detail-price">${money(p.price_cents)}</span><span>${esc(schedule())}</span></div>
+        </div>
+        ${allowsSameDay(p)?'<div class="notice">Same-day orders are available before our order cutoff, subject to stock and pickup or delivery availability. Every product in your basket must be eligible for same-day orders.</div>':''}${p.pickup_only===true?'<div class="notice">This product is available for pickup only. Orders containing it must be collected from the kitchen.</div>':''}<p class="muted product-description">${esc(p.description)}</p>${insideBox(p,catalog.flavors)}${boxQuestionFields(questions,selected,{esc,money,storefront:true})}${otherGroups.map((g,gi)=>`<fieldset class="option-group"><legend>${esc(g.label)} <small class="muted">· Choose ${g.required_count}</small></legend>${g.choices.filter(c=>c.active!==false&&flavorStock(c,state.fulfillment_date,catalog.inventory)>0).map(c=>`<div class="option-choice">${g.required_count===1?`<label><input type="radio" name="group-${gi}" data-group="${esc(g.id)}" data-choice="${esc(c.id)}" value="1"> ${esc(c.label)}</label>`:`<label for="choice-${esc(g.id)}-${esc(c.id)}">${esc(c.label)}</label>`}<span class="option-choice-controls"><small>${c.surcharge_cents?'+'+money(c.surcharge_cents):money(0)}</small>${g.required_count!==1?`<span class="option-stepper"><button type="button" data-option-delta="-1" aria-label="Decrease ${esc(c.label)} quantity" disabled>&minus;</button><input id="choice-${esc(g.id)}-${esc(c.id)}" class="option-count" type="number" inputmode="numeric" min="0" max="${g.required_count}" value="0" step="1" data-group="${esc(g.id)}" data-choice="${esc(c.id)}" aria-label="${esc(c.label)} quantity"><button type="button" data-option-delta="1" aria-label="Increase ${esc(c.label)} quantity">+</button></span>`:''}</span></div>`).join('')}<div class="muted" data-group-count="${esc(g.id)}" aria-live="polite" aria-atomic="true" style="font-size:11px;margin-top:8px">0 of ${g.required_count} selected</div></fieldset>`).join('')}${a.available && state.fulfillment_date ? '' : `<div class="notice ${a.available?'':'danger'}" style="margin-top:20px">${a.available?'Choose your fulfillment date in the menu to check availability.':esc(a.reason)}</div>`}<div id="product-error" role="alert"></div>
+        ${boxDetails(p)}
+      </div>
+    </div>
+    ${productPurchaseRow()}
+  </div>`;
   dialog.querySelector('.close-button').onclick=()=>productRoutes.close();
   productPhotos=mountProductPhotos({root:dialog.querySelector('[data-product-gallery]'),parent:dialog,photos:p.photos,name:p.name});
   const choiceLimit=choice=>flavorPickerLimit(state.items,catalog.products,choice,Number($('#product-quantity').value),catalog.inventory,state.fulfillment_date).maximum;
@@ -276,7 +298,9 @@ function openProduct(id){
     const stockErrors=basketStockIssues([...state.items,{product_id:p.id,quantity:Number($('#product-quantity').value)||1,selections:selected}],catalog.products,catalog.inventory,state.fulfillment_date,catalog.settings),error=$('#product-error');
     if(stockErrors.length){error.className='notice danger';error.textContent=stockErrors[0];error.dataset.stock='true';}
     else if(error.dataset.stock){error.textContent='';error.className='';delete error.dataset.stock;}
-    $('#add-to-cart').disabled=!a.available||catalog.settings.paused||stockErrors.length>0||Object.keys(validBoxAnswers(questions,selected)).length<questions.length;
+    const missing=questions.length-Object.keys(validBoxAnswers(questions,selected)).length;
+    $('#purchase-hint').textContent=missing?'Choose an option to continue':'';
+    $('#add-to-cart').disabled=!a.available||catalog.settings.paused||stockErrors.length>0||missing>0;
     $('#detail-price').textContent=money(price);
     $('#add-to-cart').textContent='Add to basket · '+money(price*Number($('#product-quantity').value||1));
   }

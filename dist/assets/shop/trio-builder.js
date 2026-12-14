@@ -35,7 +35,7 @@ function flavorTile(choice, count, limit, full, loading) {
   const label = ['Add ' + choice.label, extra || 'included', count ? count + ' selected' : '', unavailable].filter(Boolean).join(', ');
   return `<button type="button" class="ep-tile${count ? ' picked' : ''}${!limit ? ' sold' : ''}" data-trio-add="${esc(choice.id)}" data-count="${count}" aria-label="${esc(label)}" ${loading || full || count >= limit ? 'disabled' : ''}>
     <span class="ep-thumb">${cover ? `<img src="${esc(cover)}" alt="" decoding="async">` : ''}<span class="ep-fallback" ${cover ? 'hidden' : ''}>${esc(choice.label)}</span>${count ? `<span class="ep-badge">×${count}</span>` : ''}</span>
-    <span class="ep-tile-footer"><span class="ep-tile-text"><strong>${esc(choice.label)}</strong>${extra ? `<span class="ep-extra">${esc(extra)}</span>` : ''}${unavailable ? `<span class="ep-unavailable">${unavailable}</span>` : ''}</span><span class="ep-plus" aria-hidden="true">+</span></span>
+    <span class="ep-tile-footer"><span class="ep-tile-text"><strong>${esc(choice.label)}</strong>${unavailable ? `<span class="ep-unavailable">${unavailable}</span>` : ''}</span>${extra ? `<span class="ep-extra">${esc(extra)}</span>` : '<span class="ep-plus" aria-hidden="true">+</span>'}</span>
   </button>`;
 }
 
@@ -55,7 +55,7 @@ export function trioBreakdown(line,product) {
   }).join('')}${row('Box subtotal',money(unit))}${line.quantity>1?row(`${line.quantity} boxes`,money(line.line_total_cents??unit*line.quantity)):''}</dl>`;
 }
 
-export function mountTrioBuilder(dialog, {read, draft, save, commit, close, chooseDate, retry, verify, header, preparation}) {
+export function mountTrioBuilder(dialog, {read, draft, save, commit, close, chooseDate, retry, verify, header, preparation, schedule}) {
   const group = () => read().product.option_groups.find(g=>g.id==='flavors');
   const initial = draft?.slots || Object.entries(draft?.selected?.flavors || {}).flatMap(([id,count]) => Array(count).fill(id));
   const slots = Array.from({length:3}, (_,i) => initial[i] || null);
@@ -79,20 +79,25 @@ export function mountTrioBuilder(dialog, {read, draft, save, commit, close, choo
         ${preparation}
       </div>
       <div class="trio-options">
-        <div class="trio-intro"><h2 id="product-title"></h2>${product.description ? '<p class="muted product-description">' + esc(product.description) + '</p>' : ''}</div>
+        <div class="trio-intro product-intro">
+          <h2 id="product-title"></h2>
+          <div class="product-summary"><span><span data-trio-total-label></span> <strong class="product-price" id="detail-price"></strong></span><span data-trio-schedule></span></div>
+        </div>
         <section class="trio-flavors" aria-labelledby="trio-flavor-heading">
-          <div class="ep-box-head"><h3 id="trio-flavor-heading">Choose your flavors</h3><span class="ep-count" data-group-count="flavors"></span></div>
-          <p class="ep-lead"></p><div class="ep-grid" role="group" aria-label="Choose your flavors"></div>
+          <div class="ep-box-head"><h3 id="trio-flavor-heading">Tap to fill</h3><span class="ep-count" data-group-count="flavors"></span></div>
+          <div class="ep-grid" role="group" aria-label="Choose your flavors"></div>
           <button type="button" data-trio-more class="ep-more" hidden></button>
         </section>
         <div class="trio-questions" data-box-questions hidden></div>
-        <div class="ep-total"><span data-trio-total-label></span><strong class="product-price" id="detail-price"></strong><small data-trio-extra></small></div>
+        <small data-trio-extra></small>
+        ${product.description ? '<p class="muted product-description">' + esc(product.description) + '</p>' : ''}
         <div data-trio-box-limit class="notice" role="status" hidden></div>
         <div id="product-error" class="notice" role="status" aria-live="polite" hidden></div>
-        ${productPurchaseRow(quantity)}
         ${boxDetails(product, {gallery: Boolean(product.photos?.length)})}
       </div>
-    </div><div class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-trio-live></div>
+    </div>
+    ${productPurchaseRow(quantity)}
+    <div class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-trio-live></div>
   </div>`;
   const $ = selector => dialog.querySelector(selector);
   const surface = $('.trio-surface'), grid = $('.ep-grid'), tray = $('[data-trio-slots]');
@@ -121,8 +126,14 @@ export function mountTrioBuilder(dialog, {read, draft, save, commit, close, choo
     const moving=target.cloneNode(true);moving.style.visibility='';
     ghost.append(moving);surface.append(ghost);
     const dx=from.left+from.width/2-end.left-end.width/2, dy=from.top+from.height/2-end.top-end.height/2;
-    const scale=Math.min(1.7,Math.max(.7,from.width/end.width));
-    const animation=ghost.animate([{transform:`translate(${dx}px,${dy}px) scale(${scale})`},{transform:`translate(${dx*.51}px,${dy*.51-13}px) scale(1.03)`,offset:.52},{transform:'translate(0,0) scale(1)'}],{duration:310,easing:'cubic-bezier(.25,.65,.30,1)',fill:'both'});
+    // The tray may be pinned while the flavor list scrolls. Animate in the
+    // stationary modal surface, from the tapped thumbnail to the visible slot.
+    const scale=from.width/end.width;
+    const animation=ghost.animate([
+      {transform:`translate(${dx}px,${dy}px) scale(${scale})`},
+      {transform:`translate(${dx*.48}px,${dy*.48-18}px) scale(.92)`,offset:.52},
+      {transform:'translate(0,0) scale(1)'}
+    ],{duration:410,easing:'cubic-bezier(.23,.68,.24,1)',fill:'both'});
     const flight={id:slots[index],animation};
     flights.set(index,flight);target.style.visibility='hidden';
     animation.onfinish=animation.oncancel=()=>{
@@ -138,7 +149,7 @@ export function mountTrioBuilder(dialog, {read, draft, save, commit, close, choo
     answers=validBoxAnswers(questions,answers);
     const questionsPane=$('[data-box-questions]'),version=JSON.stringify(questions);
     if(version!==questionVersion){
-      questionsPane.innerHTML=boxQuestionFields(questions,answers,{esc,money});
+      questionsPane.innerHTML=boxQuestionFields(questions,answers,{esc,money,storefront:true});
       questionsPane.hidden=questions.length===0;questionVersion=version;
     }
     const month=(ctx.date||dateInManila()).slice(0,7)+'-01';
@@ -164,7 +175,9 @@ export function mountTrioBuilder(dialog, {read, draft, save, commit, close, choo
     boxNotice.textContent=boxIssue;boxNotice.hidden=!boxIssue;
     const canAdd=complete&&Object.keys(answers).length===questions.length&&available&&!boxIssue&&!committing;
     $('#product-title').textContent=product.name;
-    $('.ep-lead').textContent=complete?'Tap a cake in the box to remove it.':'Tap to fill each space. You can repeat a favorite.';
+    $('[data-trio-schedule]').textContent=schedule();
+    $('#purchase-hint').textContent=loading||failed||!ctx.date||ctx.paused||!ctx.availability.available?''
+      :!complete?`Choose ${3-count} more`:Object.keys(answers).length<questions.length?'Choose an option to continue':'';
     $('.ep-count').textContent=count+' of 3';
     tray.innerHTML=slots.map((id,i)=>{
       const c=byId.get(id)||choices.find(x=>x.id===id);
@@ -174,7 +187,7 @@ export function mountTrioBuilder(dialog, {read, draft, save, commit, close, choo
     const visible=showAll?offered:offered.slice(0,9);
     grid.innerHTML=visible.length?visible.map(c=>flavorTile(c,counts[c.id]||0,limit(c,ctx),complete,loading||failed)).join(''):'<p class="ep-empty">No flavors are listed for this date. Choose another date.</p>';
     const more=$('[data-trio-more]');more.hidden=offered.length<=9;more.textContent=showAll?'Show fewer flavors':`See all ${offered.length} flavors`;more.setAttribute('aria-expanded',String(showAll));
-    $('[data-trio-total-label]').textContent=quantity>1?`Subtotal for ${quantity} boxes`:count?'Box subtotal':'Trio base price';
+    $('[data-trio-total-label]').textContent=quantity>1?`Subtotal for ${quantity} boxes`:count?'Subtotal':'From';
     $('#detail-price').textContent=money(unit*quantity);
     const extras=unit-Number(product.price_cents);
     $('[data-trio-extra]').textContent=extras>0?`${currency(product.price_cents)} base + ${currency(extras)} extras${quantity>1?' per box':''}`:'';

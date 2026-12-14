@@ -4,7 +4,13 @@
 .elio-commerce h1,.elio-commerce h2{font-family:var(--serif);font-weight:400}
 .elio-commerce .section-heading h2{font-size:clamp(28px,3vw,42px);letter-spacing:-.025em;margin:0}
 .elio-commerce .section-heading>span{font-size:11px}
-.elio-commerce .product-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:18px}
+.elio-commerce .product-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(14px,1.35vw,24px)}
+@media(max-width:1210px){.elio-commerce .product-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:710px){
+  .elio-commerce .product-grid{grid-template-columns:minmax(0,1fr);gap:18px}
+  .elio-commerce .fulfillment-bar .date-field{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+  .elio-commerce .fulfillment-bar .method-toggle button{font-size:14px;min-height:38px}
+}
 .elio-product-card{position:relative;display:flex;flex-direction:column;min-width:0;width:100%;padding:0;text-align:left;background:var(--paper);border:1px solid #e8dccd;border-radius:16px;color:var(--ink);overflow:hidden;transition:border-color .2s,box-shadow .2s}
 .elio-product-media{position:relative;width:100%;aspect-ratio:4/3;overflow:hidden;background:var(--rose-light);flex-shrink:0}
 .elio-product-media>img{display:block;width:100%;height:100%;object-fit:cover}
@@ -36,26 +42,130 @@
 .elio-commerce .cart-footnote{font-size:11px}.elio-commerce .help-card{font-size:12px}
 dialog.elio-commerce{margin:auto;width:min(1060px,calc(100vw - 32px));max-height:90svh;padding:0;border:1px solid #cfb99a;border-radius:18px;background:var(--paper);overflow:auto;box-shadow:0 20px 80px #291b1940}
 dialog.elio-commerce::backdrop{background:#291b1970;backdrop-filter:blur(3px)}
-#product-dialog{width:min(880px,calc(100vw - 48px));max-width:880px;height:fit-content;min-height:0;max-height:min(820px,calc(100svh - 64px))}
-#product-dialog .modal-head{position:sticky;top:0;z-index:2;background:var(--paper);padding:16px 24px}
-#product-dialog .modal-content{padding:24px}
-#product-dialog .product-dialog-layout{align-items:start;gap:24px}
-#product-dialog .product-dialog-image{aspect-ratio:1.15;max-height:340px}
-#product-dialog .product-dialog-layout h2{font-size:36px}
-#product-dialog .product-photo-caption{font-size:10px;color:var(--muted);margin:8px 0 0}
-.elio-commerce .product-dialog-image{width:100%;object-fit:cover}.elio-commerce .product-dialog-layout h2{font-size:42px}.elio-commerce .checkout-grid h3{font-family:Arial,sans-serif;font-weight:600;letter-spacing:0}
+/* The product list and the buy controls share one dialog. Only its body scrolls. */
+#product-dialog {
+  --dialog-space:24px;
+  width:min(880px,calc(100vw - 48px));
+  max-width:880px;
+  min-height:0;
+  max-height:min(880px,94dvh);
+  overflow:hidden;
+  overscroll-behavior:contain;
+}
+#product-dialog[open] {display:flex;flex-direction:column}
+#product-dialog .modal-head {flex:none;background:var(--paper);padding:10px var(--dialog-space)}
+#product-dialog .close-button {width:38px;height:38px;border:none;background:#f5efe4;color:var(--ink)}
+#product-dialog .modal-content {display:flex;flex-direction:column;min-height:0;position:relative;padding:0}
+#product-dialog .product-dialog-layout {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  align-items:start;
+  gap:30px;
+  min-height:0;
+  padding:var(--dialog-space);
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+#product-dialog .product-dialog-layout>* {min-width:0}
+#product-dialog .product-intro {margin-bottom:14px}
+#product-dialog .product-intro h2 {font-size:38px;margin:0;line-height:1.12;overflow-wrap:anywhere}
+#product-dialog .product-summary {display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin-top:10px}
+#product-dialog .product-summary>span:last-child {color:var(--muted)}
+#product-dialog .product-price {font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+#product-dialog .product-description {font:16px/1.5 Georgia,serif;color:var(--ink)}
+#product-dialog .product-description:empty,#product-dialog #product-error:empty {display:none}
+#product-dialog .product-dialog-bottom {
+  position:static;
+  align-items:end;
+  flex:none;
+  margin:0;
+  padding:10px var(--dialog-space) max(14px,env(safe-area-inset-bottom));
+  background:var(--paper);
+  gap:7px;
+}
+#product-dialog .product-dialog-bottom>.field {width:max-content;margin:0}
+#product-dialog .product-confirm {display:flex;flex-direction:column;align-items:end;min-width:0;gap:4px}
+#product-dialog #purchase-hint {min-height:1.4em;font-size:11px;line-height:1.4;color:#6f5b4d;text-align:right}
+#product-dialog #add-to-cart {min-width:0;min-height:46px;max-width:100%;padding:9px 18px;font-size:14px;font-weight:500;border-radius:8px;background:#382118;overflow-wrap:anywhere}
+#product-dialog #add-to-cart:enabled:hover {background:#613c29}
+#product-dialog .box-question {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:16px 0}
+#product-dialog .box-question legend {font-size:14px;line-height:1.42;padding:0;margin-bottom:10px}
+#product-dialog .box-recommendation {display:block;margin-top:3px;color:#6f5b4d;font-size:12px;font-weight:400}
+#product-dialog .box-question .box-answer {
+  position:relative;
+  min-height:46px;
+  gap:6px;
+  padding:9px 12px;
+  line-height:1.4;
+  border:1px solid #dfd2c3;
+  border-radius:8px;
+  transition:background-color .18s,border-color .18s;
+}
+#product-dialog .box-answer:only-of-type {grid-column:1/-1}
+#product-dialog .box-answer input {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#product-dialog .box-answer:has(input:checked) {background:#f4e9d9;border-color:var(--brown)}
+#product-dialog .box-answer:has(input:focus-visible) {outline:2px solid var(--brown);outline-offset:2px}
+#product-dialog .box-answer small {color:#6f5b4d;font-size:12px}
+.elio-commerce .checkout-grid h3{font-family:Arial,sans-serif;font-weight:600;letter-spacing:0}
 .customer-calendar-popup,.customer-calendar-trigger{--paper:#fffcf7;--cream:#f8f3ea;--muted:#79695c;--brown:#6c462c;--line:#dfcdb7;font-family:Arial,sans-serif}
 .viewing-order .shop-loading,.viewing-order>.shop-hero,.viewing-order main>.shop-hero{display:none}.viewing-order .shop-flavor-section,.viewing-order .shop-gifting,.viewing-order .shop-faq{display:none}
-.inside-box{margin:20px 0}.inside-box .inside-box-label{font:10px/1.5 Arial,sans-serif;text-transform:uppercase;letter-spacing:.12em;margin-bottom:10px}.inside-box ul{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;padding:0;margin:0}.inside-box li{display:flex;align-items:center;gap:7px;border:1px solid var(--line);padding:7px;min-width:0;font:15px/1.2 var(--serif)}.inside-box li>span:last-child{overflow-wrap:anywhere}.inside-box-photo{width:30px;height:34px;position:relative;overflow:hidden;flex-shrink:0;background:#eee2d2}.inside-box-photo img{position:absolute;width:100%;height:100%;object-fit:cover;max-width:none}.inside-box-photo img.inside-box-concept{width:300%}.inside-box-initial{display:grid;place-items:center;height:100%;font:26px var(--serif);color:#a5703d}.inside-box .inside-box-note{font:10px/1.7 Arial,sans-serif;color:var(--muted);margin:10px 0 0}.inside-box-note a{text-decoration:underline;text-underline-offset:3px}.product-accordions{margin-top:24px;border-top:1px solid var(--line)}.product-accordions details{border-bottom:1px solid var(--line)}.product-accordions summary{display:flex;justify-content:space-between;gap:12px;padding:16px 0;cursor:pointer;font:18px/1.4 var(--serif);list-style:none}.product-accordions summary::-webkit-details-marker{display:none}.product-accordions summary:after{content:'+';font:18px/1.4 Arial,sans-serif}.product-accordions details[open]>summary:after{content:'−'}.product-accordions details>div{padding:0 0 16px;font:16px/1.6 var(--serif)}.product-accordions details p+p{margin-top:10px}
-@media(max-width:420px){.inside-box ul{gap:5px}.inside-box li{flex-direction:column;align-items:flex-start;gap:6px;font-size:14px;padding:7px}.inside-box-photo{width:32px;height:32px}}
+.inside-box {margin:16px 0}
+.inside-box .inside-box-label {font:10px/1.5 Arial,sans-serif;text-transform:uppercase;letter-spacing:.12em;margin-bottom:8px}
+.inside-box ul {list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;padding:0;margin:0}
+.inside-box li {display:grid;align-content:start;gap:5px;min-width:0;text-align:center;font:12px/1.3 Arial,sans-serif;overflow-wrap:anywhere}
+.inside-box-photo {display:grid;place-items:center;aspect-ratio:1.4;overflow:hidden;border-radius:10px;background:#eee2d2}
+.inside-box-photo img {width:100%;height:100%;object-fit:cover}
+.inside-box-initial {font:26px var(--serif);color:#784f2f}
+.inside-box .inside-box-note {font:11px/1.5 Arial,sans-serif;color:var(--muted);margin:8px 0 0}
+.inside-box-note a {text-decoration:underline;text-underline-offset:3px}
+.product-accordions{margin-top:24px;border-top:1px solid var(--line)}.product-accordions details{border-bottom:1px solid var(--line)}.product-accordions summary{display:flex;justify-content:space-between;gap:12px;padding:16px 0;cursor:pointer;font:18px/1.4 var(--serif);list-style:none}.product-accordions summary::-webkit-details-marker{display:none}.product-accordions summary:after{content:'+';font:18px/1.4 Arial,sans-serif}.product-accordions details[open]>summary:after{content:'−'}.product-accordions details>div{padding:0 0 16px;font:16px/1.6 var(--serif)}.product-accordions details p+p{margin-top:10px}
 #toast-region{position:fixed;right:20px;bottom:20px;z-index:1000;max-width:min(360px,calc(100vw - 40px));font:13px/1.6 Arial,sans-serif}
 #toast-region .notice{padding:14px 18px;border:1px solid #c9ad84;background:#fff8eb;color:#493026;border-radius:9px;margin-top:8px;box-shadow:0 5px 20px #3d251c18}
 @media(max-width:1050px){.elio-commerce .shop-layout{grid-template-columns:minmax(0,1fr) 280px;gap:20px}.elio-commerce .section-heading{flex-direction:column;gap:6px}.elio-product-copy{padding:16px}}
 @media(max-width:800px){.elio-commerce .shop-layout{grid-template-columns:1fr}.elio-commerce .cart-panel{position:static}.elio-commerce .product-grid{gap:12px}.elio-commerce .section-heading h2{font-size:34px}.elio-commerce .product-dialog-layout{grid-template-columns:1fr}.elio-commerce .product-dialog-layout h2{font-size:36px}.elio-commerce .fulfillment-bar{flex-wrap:wrap;align-items:start}.elio-commerce .date-field{flex-wrap:wrap}}
 @media(max-width:540px){.elio-commerce .product-grid{grid-template-columns:1fr;gap:18px}.elio-product-copy{padding:18px 20px}}
 @media(max-width:420px){.elio-commerce .modal-content{padding:18px}.elio-commerce .checkout-grid{display:block}.elio-commerce .field-row{grid-template-columns:1fr}}
-@media(max-width:800px){#product-dialog{width:min(520px,calc(100vw - 32px));max-height:calc(100svh - 48px)}#product-dialog .modal-content{padding:20px}#product-dialog .product-dialog-image{aspect-ratio:1.45;max-height:240px}#product-dialog .product-dialog-layout{gap:20px}#product-dialog .product-dialog-layout h2{font-size:32px}}
-@media(max-width:720px){#product-dialog .product-dialog-bottom{bottom:0}}
+@media(max-width:800px) and (min-height:480px), (max-width:499px) {
+  #product-dialog {--dialog-space:clamp(12px,4.6vw,18px);width:min(520px,calc(100vw - 20px))}
+  #product-dialog .modal-head {padding:6px 12px 6px var(--dialog-space)}
+  #product-dialog .product-dialog-layout {display:flex;flex-direction:column;align-items:stretch;gap:12px;padding-block:12px}
+  #product-dialog .product-intro {order:-1;margin:0}
+  #product-dialog .product-intro h2 {font-size:33px}
+  #product-dialog .product-summary {margin-top:5px}
+  #product-dialog .product-dialog-bottom {padding-block:9px max(10px,env(safe-area-inset-bottom))}
+  #product-dialog .product-description {font-size:15px;line-height:1.4;margin:0}
+  #product-dialog .box-question {margin:0}
+  #product-dialog .box-answer {padding:8px 10px;font-size:13px}
+  #product-dialog .product-dialog-layout .help-card {order:6;padding:12px 15px;margin:0}
+  #product-dialog .product-accordions {order:7;margin:0}
+  #product-dialog .fixed-layout .product-visual,#product-dialog .fixed-layout .product-options {display:contents}
+  #product-dialog .fixed-layout [data-product-gallery] {max-width:min(100%,42dvh,370px);width:100%;margin-inline:auto}
+  #product-dialog .fixed-layout {gap:8px;padding-block:10px}
+  #product-dialog .fixed-layout .box-question legend {margin-bottom:6px}
+  #product-dialog .inside-box {display:contents}
+  #product-dialog .inside-box .inside-box-note {order:5;margin:0}
+  #product-dialog .inside-box-label {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  #product-dialog .inside-box ul {gap:8px}
+}
+@media(max-width:380px){
+  #product-dialog #add-to-cart {font-size:12px;padding-inline:5px}
+  #product-dialog .box-question .box-answer {padding-inline:7px;font-size:12px;flex-wrap:wrap}
+  #product-dialog .product-summary {font-size:13px}
+}
+@media(max-width:710px) and (max-height:720px) {
+  #product-dialog {max-height:97dvh}
+  #product-dialog .modal-head {padding-block:4px}
+  #product-dialog .product-dialog-layout {gap:8px;padding-block:9px}
+  #product-dialog .product-intro h2 {font-size:29px}
+  #product-dialog .product-dialog-bottom {padding-block:6px max(7px,env(safe-area-inset-bottom))}
+}
+@media(min-width:500px) and (max-height:479px) {
+  #product-dialog {--dialog-space:12px;max-height:97dvh;width:min(880px,calc(100vw - 20px))}
+  #product-dialog .modal-head {padding-block:4px}
+  #product-dialog .product-dialog-layout {grid-template-columns:minmax(0,4fr) minmax(0,5fr);gap:14px}
+  #product-dialog .product-intro h2 {font-size:26px}
+  #product-dialog .product-dialog-bottom {padding-block:6px}
+  #product-dialog .fixed-layout [data-product-gallery] {max-width:56dvh;margin-inline:auto}
+}
 .box-category-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 20px}.box-category-filters button{background:transparent;border:1px solid #d8c7b4;color:#45291c;padding:9px 15px;border-radius:20px;cursor:pointer}.box-category-filters button[aria-pressed=true]{background:#45291c;color:#fffaf2}
 .elio-commerce .payment-options { display:grid; gap:12px; min-width:0; margin:18px 0; }
 .elio-commerce .payment-methods { min-width:0; padding:0; margin:0; border:0; }

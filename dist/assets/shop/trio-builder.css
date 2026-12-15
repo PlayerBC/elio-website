@@ -3,14 +3,18 @@
 .trio-surface button {touch-action:manipulation}
 .trio-surface .trio-flavors {margin:18px 0}
 .trio-surface .ep-box-head h3 {margin:0;font:600 14px/1.5 Arial,sans-serif}
-.trio-surface :is(.ep-tile,.ep-slot,.ep-more):focus-visible {outline:2px solid var(--brown);outline-offset:2px}
+.trio-surface :is(.ep-tile,.ep-minus,.ep-slot,.ep-more):focus-visible {outline:2px solid var(--brown);outline-offset:2px}
 .trio-surface .ep-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
 .trio-surface .ep-tile {display:flex;align-items:center;gap:7px;min-height:46px;min-width:0;padding:6px;border:1px solid #dfd3c4;border-radius:8px;background:var(--trio-card);text-align:left}
 .trio-surface .ep-tile:enabled:hover,.trio-surface .ep-tile.picked {border-color:#98764e}
+.trio-surface .ep-choice {position:relative;display:grid;min-width:0}
+.trio-surface .ep-tile.picked {position:relative;width:100%;padding-right:40px}
+.trio-surface .ep-minus {position:absolute;inset:1px 1px 1px auto;display:grid;place-items:center;width:34px;padding:0;border:0;border-radius:0 7px 7px 0;color:var(--trio-rust);background:var(--trio-soft);font:18px/1 Arial,sans-serif}
+.trio-surface button.ep-minus:enabled:hover,.trio-surface .ep-tile:enabled:hover .ep-minus {background:#eadbc9}
 .trio-surface .ep-thumb {display:block;position:relative;flex:none;width:34px;aspect-ratio:1;border-radius:6px;background:#eee4d6}
 .trio-surface .ep-thumb img {display:block;width:100%;height:100%;object-fit:cover;object-position:50% 41%;border-radius:inherit}
 .trio-surface .ep-thumb .ep-fallback {border-radius:inherit;overflow:hidden;font-size:12px}
-.trio-surface .ep-badge {position:absolute;top:-4px;right:-4px;min-width:18px;padding:2px 3px;border-radius:10px;background:var(--trio-cocoa);color:var(--paper);font:600 10px/1.2 Arial,sans-serif;text-align:center}
+.trio-surface .ep-badge {position:absolute;top:-4px;left:-4px;min-width:18px;padding:2px 3px;border-radius:10px;background:var(--trio-cocoa);color:var(--paper);font:600 10px/1.2 Arial,sans-serif;text-align:center}
 .trio-surface .ep-tile-footer {display:flex;align-items:center;justify-content:space-between;gap:2px 4px;flex:1;min-width:0;flex-wrap:wrap}
 .trio-surface .ep-tile-text {min-width:0;display:grid;gap:2px}
 .trio-surface .ep-tile-text strong {font-size:14px;font-weight:400;line-height:1.3;overflow-wrap:anywhere}
@@ -86,6 +90,9 @@
   .trio-layout .ep-thumb {width:24px}
   .trio-layout .ep-tile {gap:4px}
   .trio-layout .ep-tile strong {font-size:12px}
+  .trio-layout .ep-tile.picked {padding-inline:4px 32px;gap:3px}
+  .trio-layout .ep-minus {width:30px}
+  .trio-layout .ep-extra {font-size:11px}
 }
 @media(max-width:800px) and (max-height:720px) {
   .trio-layout .ep-scene,.trio-layout .ep-slot-names {max-width:clamp(234px,37dvh,270px)}

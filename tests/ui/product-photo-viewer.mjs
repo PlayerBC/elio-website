@@ -171,6 +171,13 @@ async function checkBoxTray(width,height){
  assert.equal(await fixed.locator('.elio-menu-thumb img').count(),3);
  await openProduct(page,'single');
  assert.equal(await page.locator('.inside-box img').count(),3);
+ assert(await page.locator('.inside-box-photo').evaluateAll(photos=>photos.length===3&&photos.every(photo=>{
+  const frame=photo.getBoundingClientRect(),image=photo.querySelector('img').getBoundingClientRect();
+  const name=photo.nextElementSibling.getBoundingClientRect();
+  return frame.width>0 && Math.abs(frame.width-frame.height)<1 && Math.abs(image.width-frame.width)<1 &&
+    Math.abs(image.height-frame.height)<1 && Math.abs(image.x-frame.x)<1 && Math.abs(image.y-frame.y)<1 &&
+    Math.abs(name.x+name.width/2-frame.x-frame.width/2)<1;
+ })),'Each cheesecake photo fills a centered square above its name');
  const withinDialog=selector=>page.locator(selector).evaluate(el=>{
   const box=el.getBoundingClientRect(),head=document.querySelector('#product-dialog .modal-head').getBoundingClientRect();
   const footer=document.querySelector('.product-dialog-bottom').getBoundingClientRect();

@@ -32,11 +32,18 @@ function flavorTile(choice, count, limit, full, loading) {
   const cover = imageUrl(choice.photos?.[0]);
   const extra = choice.surcharge_cents > 0 ? '+' + money(choice.surcharge_cents).replace(/\.00$/, '') + ' each' : '';
   const unavailable = !limit ? 'Sold out' : count >= limit && !full ? 'Stock limit reached' : '';
-  const label = ['Add ' + choice.label, extra || 'included', count ? count + ' selected' : '', unavailable].filter(Boolean).join(', ');
-  return `<button type="button" class="ep-tile${count ? ' picked' : ''}${!limit ? ' sold' : ''}" data-trio-add="${esc(choice.id)}" data-count="${count}" aria-label="${esc(label)}" ${loading || full || count >= limit ? 'disabled' : ''}>
+  const removeOnly = count > 0 && full;
+  const removeLabel = `Remove one ${choice.label}, ${count} selected`;
+  const label = removeOnly ? removeLabel : ['Add ' + choice.label, extra || 'included', count ? count + ' selected' : '', unavailable].filter(Boolean).join(', ');
+  const disabled = loading || (!removeOnly && (full || count >= limit));
+  const id = esc(choice.id);
+  const tile = `<button type="button" class="ep-tile${count ? ' picked' : ''}${!limit ? ' sold' : ''}" data-trio-add="${id}" data-count="${count}" ${removeOnly ? `data-trio-decrement="${id}"` : ''} aria-label="${esc(label)}" ${disabled ? 'disabled' : ''}>
     <span class="ep-thumb">${cover ? `<img src="${esc(cover)}" alt="" decoding="async">` : ''}<span class="ep-fallback" ${cover ? 'hidden' : ''}>${esc(choice.label)}</span>${count ? `<span class="ep-badge">×${count}</span>` : ''}</span>
-    <span class="ep-tile-footer"><span class="ep-tile-text"><strong>${esc(choice.label)}</strong>${unavailable ? `<span class="ep-unavailable">${unavailable}</span>` : ''}</span>${extra ? `<span class="ep-extra">${esc(extra)}</span>` : '<span class="ep-plus" aria-hidden="true">+</span>'}</span>
+    <span class="ep-tile-footer"><span class="ep-tile-text"><strong>${esc(choice.label)}</strong>${unavailable ? `<span class="ep-unavailable">${unavailable}</span>` : ''}</span>${extra ? `<span class="ep-extra">${esc(extra)}</span>` : !count ? '<span class="ep-plus" aria-hidden="true">+</span>' : ''}</span>
+    ${removeOnly ? '<span class="ep-minus" aria-hidden="true">−</span>' : ''}
   </button>`;
+  if (!count || removeOnly) return tile;
+  return `<div class="ep-choice">${tile}<button type="button" class="ep-minus" data-trio-decrement="${id}" aria-label="${esc(removeLabel)}" ${loading ? 'disabled' : ''}>−</button></div>`;
 }
 
 export function trioBreakdown(line,product) {
@@ -223,16 +230,18 @@ export function mountTrioBuilder(dialog, {read, draft, save, commit, close, choo
       addToBasket();return;
     }
     if(button.hasAttribute('data-trio-more')){showAll=!showAll;draw(keyboard?'[data-trio-more]':null);return;}
-    if(button.dataset.trioAdd){
+    if(button.hasAttribute('data-trio-remove')||button.dataset.trioDecrement){
+      const n=button.dataset.trioDecrement?slots.lastIndexOf(button.dataset.trioDecrement):Number(button.dataset.trioRemove);
+      const id=slots[n];if(!id)return;
+      slots[n]=null;notice('');
+      const result=draw(keyboard?`[data-trio-add="${CSS.escape(id)}"]`:null);
+      announce(`${names.get(id)} removed. ${result.count} of 3. Subtotal ${currency(result.total)}.`);
+    }else if(button.dataset.trioAdd){
       const id=button.dataset.trioAdd,index=slots.indexOf(null),choice=group().choices.find(c=>c.id===id);
       if(index===-1||!choice||loading||failed||(countsOf(slots)[id]||0)>=limit(choice,ctx))return;
       const from=button.querySelector('.ep-thumb').getBoundingClientRect();notice('');slots[index]=id;
       const result=draw(keyboard?`[data-trio-add="${CSS.escape(id)}"]`:null);fly(index,from);
       announce(`${choice.label} added. ${result.count} of 3. Subtotal ${currency(result.total)}.`);
-    }else if(button.hasAttribute('data-trio-remove')){
-      const n=Number(button.dataset.trioRemove),id=slots[n];slots[n]=null;notice('');
-      const result=draw(keyboard?`[data-trio-add="${CSS.escape(id)}"]`:null);
-      announce(`${names.get(id)} removed. ${result.count} of 3. Subtotal ${currency(result.total)}.`);
     }
   });
   surface.addEventListener('change',event=>{

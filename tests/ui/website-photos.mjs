@@ -52,7 +52,7 @@ try{
  const ctx=await context(1440),page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(origin+'/manage.html#website-photos');await page.getByRole('heading',{name:'Website photos',exact:true}).waitFor();await clearLayout(page);
  const input=page.locator('#homepage-intro'),save=page.getByRole('button',{name:'Save introduction'});
- assert.equal(await input.inputValue(),'Square Basque cheesecakes, baked in small batches and tucked into a box of three.');
+ assert.equal(await input.inputValue(),'Caramelized on the outside, rich and creamy within. Each Basque begins with carefully chosen ingredients. Discover a new collection of flavors each month.');
  await input.fill(' ');assert(await save.isDisabled());
  const copy='Real cheesecake. <b>Still plain text</b> & fresh.';
  await input.fill(copy);

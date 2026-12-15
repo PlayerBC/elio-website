@@ -62,7 +62,7 @@ async function open({width=390, reduced=false, data=menu(), broken=false, intro=
   await page.goto(origin+'/index.html');
   await page.locator('.home-lineup').waitFor({state:'attached'});
   await page.evaluate(()=>document.fonts.ready);
-  assert.equal(await page.locator('[data-homepage-intro]').innerText(),intro || 'Square Basque cheesecakes, baked in small batches and tucked into a box of three.');
+  assert.equal(await page.locator('[data-homepage-intro]').innerText(),intro || 'Caramelized on the outside, rich and creamy within. Each Basque begins with carefully chosen ingredients. Discover a new collection of flavors each month.');
   assert.match(await page.locator('[data-trio-price]').innerText(),/1,100/);
   assert.equal(await page.locator('.home-flavors-link').getAttribute('href'),'flavors.html#collection-panel');
   assert.equal(await page.locator('.home-packaging-photos img').count(),2);

@@ -6,7 +6,7 @@ import {photoPages,photoSlots,websitePhotoUrl,sharePhotoSlots} from '../website-
 export function mountWebsitePhotos(root,{owner,settings={},onSaved=()=>{}}){
  if(!owner){root.innerHTML='<p class="notice">Sign in as an owner to change website photos.</p>';return {destroy(){}};}
  let saved={},page='home',alive=true,busy=false;
- const defaultIntro='Square Basque cheesecakes, baked in small batches and tucked into a box of three.';
+ const defaultIntro='Caramelized on the outside, rich and creamy within. Each Basque begins with carefully chosen ingredients. Discover a new collection of flavors each month.';
  let published=settings.homepage_intro||defaultIntro,intro=published,revision=settings.edit_revision??0;
  const drafts=new Map();
  const draftFor=slot=>{if(!drafts.has(slot.id)){const value=saved[slot.id]||{path:null,revision:0};drafts.set(slot.id,{...value,alt:value.path?value.alt:slot.alt,position_x:value.path?value.position_x:50,position_y:value.path?value.position_y:50,dirty:false});}return drafts.get(slot.id);};

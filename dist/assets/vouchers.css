@@ -2,7 +2,7 @@
 @media(max-width:650px){.voucher-grid,.offer-grid,.offer-report-grid{grid-template-columns:1fr}.voucher-card,.offer-card{padding:20px}.voucher-card h3{font-size:26px}.voucher-tabs{gap:8px}.voucher-tabs button{padding:10px 12px;font-size:12px}.offer-stats{gap:12px}.offer-editor .field-row{grid-template-columns:1fr}.voucher-actions .button{flex:1;text-align:center}.offer-stats dd{font-size:22px}}
 .offer-email-preview{width:min(900px,calc(100vw - 24px));max-width:900px;max-height:92dvh;padding:0;border:1px solid #decab4;border-radius:16px;background:#fcf8f0;color:#422a1e;overflow:auto}.offer-email-preview::backdrop{background:rgb(39 26 18 / .6)}.offer-email-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 24px;border-bottom:1px solid #dfd1bd}.offer-email-heading h2{margin:5px 0 0;font-size:28px}.offer-email-content{padding:20px 24px}.offer-email-subject{margin:0 0 12px;overflow-wrap:anywhere;font-size:14px}.offer-email-controls{margin:16px 0}.offer-email-canvas{padding:12px;background:#eee6d9;border-radius:10px}.offer-email-canvas iframe{display:block;margin:auto;width:100%;max-width:680px;height:min(65vh,800px);border:0;background:#fff}.offer-email-canvas.is-mobile iframe{max-width:375px}.offer-email-text{padding:18px;background:#fff;border:1px solid #dfd1bd;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.7 system-ui,sans-serif}.offer-email-preview [hidden]{display:none!important}@media(max-width:600px){.offer-email-heading,.offer-email-content{padding:16px}.offer-email-canvas{padding:4px}.offer-email-heading h2{font-size:24px}.offer-email-controls button{flex:1;padding:9px 8px}}
 
-/* Several vouchers share compact, paged rows; a single voucher keeps its full card. */
+/* Multiple offers and the expired tab use compact, paged rows. */
 .voucher-compact-list{display:grid;gap:10px}
 .voucher-compact{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:16px;padding:16px 18px;border:1px solid #dfcdb4;border-radius:11px;background:#f7f0e4;min-width:0}
 .voucher-compact-main{min-width:0}.voucher-compact .voucher-compact-name{margin:0 0 5px!important;font-size:11px;line-height:1.45;color:#82694e;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
@@ -18,3 +18,24 @@
 @media(max-width:380px){.voucher-compact{padding:14px 12px;gap:10px}.voucher-compact h3{font-size:23px}.voucher-compact-actions .button{min-width:58px;padding:9px;font-size:10px}.voucher-details-dialog{padding:16px}.voucher-details-dialog .voucher-card{padding:18px}}
 
 #account-vouchers .button-secondary:hover:not(:disabled),.voucher-details-dialog .button-secondary:hover:not(:disabled){background:#eee3d3;color:#493020;border-color:#cdb79a}
+
+/* The whole history row opens the existing voucher details dialog. */
+.voucher-history-row {
+  width:100%;min-height:62px;grid-template-columns:clamp(78px,26%,112px) minmax(0,1fr) 8px;
+  gap:14px;padding:10px 16px 10px 0;background:#fbf7ef;border-color:#e6d9c7;
+  color:#533924;font:inherit;text-align:left;cursor:pointer
+}
+.voucher-history-value {
+  display:grid;place-items:center;align-self:stretch;padding:0 5px;border-right:1px dashed #d5bea0;
+  font:400 19px/1.15 Georgia,serif;text-align:center;overflow-wrap:anywhere
+}
+.voucher-history-info {display:grid;gap:3px;min-width:0;font-size:11px;line-height:1.4;color:#796049}
+.voucher-history-title {font-size:13px;font-weight:600;color:#513622;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.voucher-history-row::after {content:"";width:6px;height:6px;border:solid #876644;border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.voucher-history-row:hover {background:#f7efe1;border-color:#ccb694}
+.voucher-history-row:focus-visible {outline:2px solid #815634;outline-offset:2px}
+@media(max-width:380px){
+  .voucher-history-row{gap:10px;padding-right:12px}
+  .voucher-history-value{font-size:17px}
+  .voucher-history-title{font-size:12px}
+}

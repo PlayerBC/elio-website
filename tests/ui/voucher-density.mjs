@@ -15,7 +15,7 @@ try{
   const context=await browser.newContext({viewport:{width,height:1200}});
   await context.addInitScript(()=>{Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copiedVoucher=text;}}});});
   await context.exposeBinding('walletApi',async(_,{action,payload})=>{
-   assert.equal(action,'my_vouchers');const all=offers.slice(0,count).map(v=>({...v,status:mode}));
+   assert.equal(action,'my_vouchers');const all=offers.slice(0,count).map(v=>({...v,status:mode,...(mode==='expired'?{expires_at:v.expires_at.replace('2030','2026')}:{})}));
    const selected=payload.status==='available'?all.filter(v=>['available','reserved'].includes(v.status)):payload.status==='used'?all.filter(v=>v.status==='used'):all.filter(v=>['expired','inactive'].includes(v.status));
    return {vouchers:selected.slice(payload.offset,payload.offset+50),total:selected.length,offset:payload.offset,limit:50,counts:{available:all.filter(v=>['available','reserved'].includes(v.status)).length,used:all.filter(v=>v.status==='used').length,expired:all.filter(v=>['expired','inactive'].includes(v.status)).length}};
   });
@@ -49,7 +49,41 @@ try{
   count=1;await page.locator('[data-voucher-refresh]').click();await page.locator('.voucher-card').waitFor();assert.equal(await page.locator('.voucher-compact').count(),0);
   count=2;mode='reserved';await page.locator('[data-voucher-refresh]').click();await page.locator('.voucher-compact').first().waitFor();assert.equal(await page.locator('.voucher-compact a').count(),0);await page.locator('[data-voucher-details]').first().click();assert.match(await page.locator('.voucher-details-dialog').innerText(),/attached to an unpaid order/);await page.locator('[data-voucher-close]').click();
   mode='used';await page.locator('[data-voucher-tab=used]').click();await page.locator('.voucher-compact').first().waitFor();assert.equal(await page.locator('.voucher-compact a').count(),0);
-  mode='expired';await page.locator('[data-voucher-tab=expired]').click();await page.locator('.voucher-compact').first().waitFor();assert.equal(await page.locator('.voucher-compact a').count(),0);
+  count=1;mode='expired';await page.locator('[data-voucher-tab=expired]').click();
+  const wallet=page.locator('#account-vouchers'),rows=wallet.locator('.voucher-history-row');
+  await rows.first().waitFor();
+  assert.equal(await rows.count(),1);
+  assert.match(await rows.first().innerText(),/5% off/);
+  assert.match(await rows.first().innerText(),/Your welcome treat/);
+  assert.match(await rows.first().innerText(),/Expired Oct 10, 2026/);
+  assert.equal(await wallet.locator('.voucher-card,.voucher-terms,.voucher-code,[data-voucher-copy],.voucher-note,a').count(),0);
+  const height=(await rows.first().boundingBox()).height;
+  assert(height>=44&&height<=80,`Expired voucher row height ${height} at ${width}px`);
+  await page.mouse.move(0,0);
+  await wallet.screenshot({path:join(out,`expired-single-${width}.png`)});
+  await rows.first().locator('.voucher-history-title').click();
+  const details=page.locator('.voucher-details-dialog');
+  await details.waitFor();
+  assert.match(await details.innerText(),/Minimum product spend/);
+  assert.match(await details.innerText(),/Manila time/);
+  assert.equal(await details.locator('[data-voucher-copy],a').count(),0);
+  await page.keyboard.press('Escape');await details.waitFor({state:'detached'});
+  assert(await rows.first().evaluate(el=>el===document.activeElement));
+
+  count=5;await page.locator('[data-voucher-refresh]').click();await rows.nth(3).waitFor();
+  assert.equal(await rows.count(),4);
+  assert.match(await rows.nth(1).innerText(),/₱50 off/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.mouse.move(0,0);
+  await wallet.screenshot({path:join(out,`expired-list-${width}.png`)});
+  await page.locator('[data-voucher-page=next]').click();await page.getByText('5–5 of 5',{exact:true}).waitFor();
+  assert.equal(await rows.count(),1);
+  await rows.first().press('Enter');await details.waitFor();assert.match(await details.innerText(),/ELIO-00005/);
+  await details.locator('[data-voucher-close]').click();
+  count=1;mode='inactive';await page.locator('[data-voucher-refresh]').click();
+  await rows.getByText('Unavailable',{exact:true}).waitFor();
+  assert.doesNotMatch(await rows.first().innerText(),/Expired/);
+  assert.equal(await rows.count(),1);
   await page.locator('[data-voucher-details]').first().click();await page.evaluate(()=>window.wallet.destroy());assert.equal(await page.locator('.voucher-details-dialog').count(),0);
   assert.deepEqual(errors,[]);await context.close();console.log(`PASS 2–8 voucher layouts, paging, copy, details, status and shrinking count at ${width}px`);
  }

@@ -45,7 +45,16 @@ try{
   assert(await page.getByText('Your next sweet moment starts here',{exact:true}).isVisible());
   const form=page.locator('#email-preference-form');await form.locator('[name=subscribed]').check();await form.getByRole('button',{name:'Save email preference'}).click();await page.getByText('You’re subscribed to the Elio Newsletter.',{exact:true}).waitFor();
   assert.equal(subscribed,true);assert.deepEqual(calls.find(c=>c.action==='newsletter_account_preference').payload,{subscribed:true});
-  await page.getByText('ELIO-SWEET',{exact:true}).waitFor();assert(Math.abs((await page.locator('.account-welcome').boundingBox()).width-(await page.locator('.account-content-grid').boundingBox()).width)<2);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  const wallet=page.locator('#account-vouchers'),details=page.getByRole('dialog',{name:'Voucher details'});
+  const offer=wallet.getByRole('button',{name:/Your welcome treat/});
+  await offer.waitFor();
+  assert.equal(await wallet.getByText('ELIO-SWEET',{exact:true}).count(),0);
+  assert.equal(await wallet.getByRole('link',{name:'Use Your welcome treat at checkout'}).getAttribute('href'),'order.html#voucher=ELIO-SWEET');
+  await offer.click();
+  await details.getByText('ELIO-SWEET',{exact:true}).waitFor();
+  await details.getByRole('button',{name:'Close'}).click();
+  await details.waitFor({state:'detached'});
+  assert(Math.abs((await page.locator('.account-welcome').boundingBox()).width-(await page.locator('.account-content-grid').boundingBox()).width)<2);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await page.screenshot({path:join(output,`account-${width}.png`),fullPage:true});
   failSave=true;await form.locator('[name=subscribed]').uncheck();await form.getByRole('button',{name:'Save email preference'}).click();await form.getByText('Please try again.',{exact:true}).waitFor();assert.equal(subscribed,true);
   failSave=false;await form.getByRole('button',{name:'Save email preference'}).click();await page.getByText('You’re not subscribed to the Elio Newsletter.',{exact:true}).waitFor();assert.equal(subscribed,false);

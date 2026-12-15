@@ -4,6 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { resolve, join, sep, extname } from 'node:path';
 import { textureClip } from '../helpers/flavor-video.mjs';
 import { config } from '../../dist/assets/admin/config.js';
+import { readHomeCollection } from '../../dist/assets/shop/home-content.js';
+import { renderPhotoPage } from '../../lib/public-photo-page.mjs';
 
 const { chromium } = createRequire(import.meta.url)(join(process.env.PLAYWRIGHT_PACKAGE_ROOT,'playwright'));
 const root = resolve(import.meta.dirname, '../../dist');
@@ -27,9 +29,16 @@ const menu = () => ({
 });
 const types = {'.js':'text/javascript','.html':'text/html','.css':'text/css','.webp':'image/webp','.png':'image/png','.ttf':'font/ttf','.svg':'image/svg+xml'};
 const errors = [];
-async function open({width=390, reduced=false, data=menu(), broken=false, intro='Owner-published introduction.'}={}) {
+async function open({served=false, holdPhoto=false, width=390, reduced=false, data=menu(), broken=false, intro='Owner-published introduction.'}={}) {
   const page = await browser.newPage({viewport:{width,height:844},reducedMotion:reduced?'reduce':'no-preference',hasTouch:width<=710,isMobile:width<=710});
   const clips = [], calls = [];
+  const originals = [];
+  let releasePhoto;
+  const firstPhoto = new Promise(resolve=>{releasePhoto=resolve;});
+  const servedCollection = served && await readHomeCollection({fetcher:async()=>Response.json(data)});
+  page.on('request',r=>{
+    if (r.url().endsWith('home-editorial-hero.webp')) originals.push(r.url());
+  });
   page.setDefaultTimeout(9000);
   page.on('pageerror',e => errors.push(e.message));
   await page.route('**/*',async route => {
@@ -50,7 +59,15 @@ async function open({width=390, reduced=false, data=menu(), broken=false, intro=
       clips.push(req.url());
       return route.fulfill({headers,status:broken?404:200,contentType:'video/webm',body:textureClip});
     }
-    if(req.url().startsWith(media+'product-images/'))return route.fulfill({headers,contentType:'image/webp',body:await readFile(join(root,'assets/home-editorial-gift.webp'))});
+    if(req.url().startsWith(media+'product-images/')) {
+      if(holdPhoto && req.url()===flavors[0].photos[0])await firstPhoto;
+      return route.fulfill({headers,contentType:'image/webp',body:await readFile(join(root,'assets/home-editorial-gift.webp'))});
+    }
+    if(served && u.pathname==='/index.html'){
+      const raw=await readFile(join(root,'index.html'),'utf8');
+      const html=renderPhotoPage(raw,'/',{},null,intro,servedCollection);
+      return route.fulfill({contentType:'text/html',body:html});
+    }
     if(u.origin!==origin)return route.abort();
     if(['/assets/shop/newsletter.js','/assets/site-maintenance.js','/assets/site-analytics.js'].includes(u.pathname))
       return route.fulfill({contentType:'text/javascript',body:''});
@@ -59,7 +76,7 @@ async function open({width=390, reduced=false, data=menu(), broken=false, intro=
     try {return route.fulfill({contentType:types[extname(path)]||'application/octet-stream',body:await readFile(path)});}
     catch{return route.fulfill({status:404,body:''});}
   });
-  await page.goto(origin+'/index.html');
+  await page.goto(origin+'/index.html',{waitUntil:holdPhoto?'domcontentloaded':'load'});
   await page.locator('.home-lineup').waitFor({state:'attached'});
   await page.evaluate(()=>document.fonts.ready);
   assert.equal(await page.locator('[data-homepage-intro]').innerText(),intro || 'Caramelized on the outside, rich and creamy within. Each Basque begins with carefully chosen ingredients. Discover a new collection of flavors each month.');
@@ -70,11 +87,33 @@ async function open({width=390, reduced=false, data=menu(), broken=false, intro=
   assert.equal(await page.locator('[data-custom-box-link]').getAttribute('href'),'order.html?product=build');
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert(calls.every(([action,t])=>['home_catalog','website_photos','flavor_collection'].includes(action)&&!t));
-  return {page,clips};
+  if(served)assert(!calls.some(([action])=>action==='flavor_collection'),'Use the lineup from the first response');
+  return {page,clips,originals,releasePhoto};
 }
 try {
   {
-    const {page,clips} = await open();
+    const {page,clips,originals,releasePhoto} = await open({served:true,holdPhoto:true});
+    const opening = page.locator('.home-film-layer').first();
+    try {
+      await page.waitForFunction(()=>document.querySelector('.home-film-layer video')?.readyState>=2);
+      assert.equal(await opening.locator('video').evaluate(v=>getComputedStyle(v).opacity),'0');
+      assert.equal(await opening.locator('img').getAttribute('src'),flavors[0].photos[0]);
+      assert(await opening.locator('img').evaluate(img=>!img.complete));
+      assert(!await page.locator('.home-film [data-website-photo]').count());
+    } finally { releasePhoto(); }
+    await page.waitForFunction(()=>{
+      const layer=document.querySelector('.home-film-layer');
+      const opacity=+getComputedStyle(layer.querySelector('video')).opacity;
+      return layer.querySelector('img').naturalWidth>0 && opacity>0 && opacity<1;
+    });
+    await page.waitForFunction(()=>+getComputedStyle(document.querySelector('.home-film-layer video')).opacity===1);
+    assert(clips[0].endsWith(flavors[0].texture_video_path));
+    assert.deepEqual(originals,[]);
+    await page.close();
+  }
+  {
+    const {page,clips,originals} = await open();
+    assert.deepEqual(originals,[]);
     const film = page.locator('.home-film');
     assert.deepEqual(await page.locator('.home-flavor').evaluateAll(nodes=>nodes.map(a=>a.hash)),flavors.slice(0,6).map(f=>'#flavor-'+f.slug));
     await page.waitForFunction(()=>document.querySelector('.home-film-layer.has-frame video')?.readyState>=2);

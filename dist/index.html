@@ -85,7 +85,10 @@
         </div>
       </div>
       <div class="home-film">
-        <img data-website-photo="home_hero" class="hero-image" data-default-src="assets/home-editorial-hero.webp" width="1916" height="821" alt="An individual square Basque cheesecake with a deeply caramelized top and creamy vanilla center on a ceramic plate" fetchpriority="high">
+        <!--elio-home-poster-->
+        <template data-home-fallback>
+          <img data-website-photo="home_hero" class="hero-image" data-default-src="assets/home-editorial-hero.webp" width="1916" height="821" alt="An individual square Basque cheesecake with a deeply caramelized top and creamy vanilla center on a ceramic plate" fetchpriority="high">
+        </template>
         <div class="home-frames" aria-hidden="true"></div>
         <button class="home-film-toggle" type="button" aria-label="Pause flavor videos" aria-keyshortcuts="ArrowLeft ArrowRight" hidden></button>
         <a class="home-film-name" hidden></a>
@@ -174,5 +177,6 @@
     <div class="elio-footer-bottom"><p>© 2026 Elio · by TLB Kitchen</p><nav aria-label="Legal"><a href="privacy.html">Privacy</a><a href="terms.html">Website terms</a></nav></div>
   </footer>
   <dialog id="detail-dialog" aria-labelledby="dialog-title"><button class="dialog-close icon-button" aria-label="Close details"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button><div id="dialog-content"></div></dialog>
+  <!--elio-home-collection-->
 </body>
 </html>

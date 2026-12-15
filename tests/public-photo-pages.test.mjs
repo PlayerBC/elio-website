@@ -30,10 +30,27 @@ const get=(page,ua='facebookexternalhit/1.1')=>new Request(origin+page,{headers:
 const live=structuredClone(photos);
 live.shop_hero=row(99,'Quote " and </script><img src=x>');
 const read=[];
+const featuredPhoto=config.supabaseUrl+'/storage/v1/object/public/product-images/'+owner+'/cake.webp';
+let month='2026-12-01';
+const collection=()=>({current_month:month,flavors:[
+ {id:'past',name:'Last month',photos:[featuredPhoto+'?past']},
+ {id:'hidden',name:'Hidden flavor',photos:[featuredPhoto+'?hidden'],collection_hidden:true},
+ {id:'inactive',name:'Inactive',photos:[featuredPhoto+'?inactive'],active:false},
+ {id:'off',name:'Off rotation',photos:[featuredPhoto+'?off'],in_rotation:false},
+ {id:'one',name:'Ube " & </script><img src=x>',photos:[featuredPhoto]},
+ {id:'two',name:'New flavor',photos:[featuredPhoto+'?next']},
+],menus:[
+ {month:'2026-12-01',published:true,flavor_ids:['hidden','inactive','off','one']},
+ {month:'2027-01-01',published:true,flavor_ids:['two']},
+]});
 let intro = 'New this month. <b>ELIO</b> & const read=[];';
 const worker=createPhotoWorker(async(url,init)=>{
  read.push({url,init});
  if(init.method==='HEAD')return new Response(null,{headers:{'content-type':'image/jpeg'}});
+ if(JSON.parse(init.body).p_action==='flavor_collection'){
+  assert.deepEqual(JSON.parse(init.body),{p_action:'flavor_collection',p_payload:{},p_token:null});
+  return Response.json(collection());
+ }
  assert.deepEqual(JSON.parse(init.body),{p_action:'website_photos',p_payload:{},p_token:null});
  return Response.json({photos:live,homepage_intro:intro});
 });
@@ -47,13 +64,23 @@ for(const agent of ['facebookexternalhit/1.1','Viber','Mozilla/5.0']){
   assert.ok(html.includes('property="og:image:type" content="image/jpeg"'));assert.ok(html.includes('property="og:image:width" content="1200"'));
   const embedded=JSON.parse(html.match(/id="elio-published-photos">([^<]+)<\/script>/)[1]);assert.deepEqual(embedded,live);
   assert(!html.includes('<img src=x>'));assert(!html.includes('utm_source=example'));
+  if(page==='/'){
+   const active=html.replace(/<template data-home-fallback>[\s\S]*?<\/template>/,'');
+   assert.match(active,/data-home-poster src="[^"]+cake\.webp" alt="Ube &quot; &amp; &lt;\/script&gt;&lt;img src=x&gt;" fetchpriority="high"/);
+   assert(!active.includes('data-website-photo="home_hero"'));
+   const supplied=JSON.parse(html.match(/id="elio-home-collection">([^<]+)<\/script>/)[1]);
+   assert.deepEqual(supplied.currentIds,['one']);
+   assert(!supplied.flavors.some(f=>f.productId==='hidden'));
+  }else assert(!html.includes('elio-home-collection'));
   for(const [tag,slot] of Array.from(html.matchAll(/<(?:img|source)\b[^>]*data-website-photo="([^"]+)"[^>]*>/g),m=>[m[0],m[1]])){
    assert.ok(tag.includes('="'+websitePhotoUrl(live[slot].path,config.supabaseUrl)+'"'));
    assert.doesNotMatch(tag,/\s(?:src|srcset)="(?:assets\/|\/_immutable\/)/);
   }
  }
 }
-assert.equal(read.filter(r=>r.init.method==='POST').length,3);
+const readsOf=action=>read.filter(r=>r.init.method==='POST'&&JSON.parse(r.init.body).p_action===action).length;
+assert.equal(readsOf('website_photos'),3);
+assert.equal(readsOf('flavor_collection'),3);
 assert.equal(read.filter(r=>r.init.method==='HEAD').length,1);
 intro='A different paragraph on the next visit.';
 const second=await (await worker.fetch(get('/'),env)).text();
@@ -61,7 +88,14 @@ assert.ok(second.includes(intro)&&!second.includes('New this month.'));
 live.home_hero=row(100,'Freshly published homepage');
 const refreshed=await worker.fetch(new Request(origin+'/',{headers:{'Cache-Control':'max-age=0'}}),env);
 assert.ok((await refreshed.text()).includes('src="'+websitePhotoUrl(live.home_hero.path,config.supabaseUrl)+'"'));
-assert.equal(read.filter(r=>r.init.method==='POST').length,5);
+assert.equal(readsOf('website_photos'),5);
+month='2027-01-01';
+const newMonth=await (await worker.fetch(get('/'),env)).text();
+assert.ok(newMonth.includes('data-home-poster src="'+featuredPhoto+'?next"'));
+month='2027-02-01';
+const noLineup=await (await worker.fetch(get('/'),env)).text();
+assert(!noLineup.includes('data-home-poster'));
+assert.ok(noLineup.includes('<template data-home-fallback>'));
 assert.equal((await worker.fetch(new Request(origin+'/order',{method:'HEAD'}),env)).body,null);
 assert.equal(await (await worker.fetch(get('/manage'),env)).text(),'static');
 assert.equal(publicPage('/account'),null);

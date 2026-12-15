@@ -1,4 +1,5 @@
 import {config} from './dist/assets/admin/config.js';
+import {readHomeCollection} from './dist/assets/shop/home-content.js';
 import {readPublishedWebsite,sharePhotoSlots,websitePhotoUrl,websiteSharePath} from './dist/assets/website-photo-slots.js';
 import {publicPage,renderPhotoPage} from './lib/public-photo-page.mjs';
 
@@ -60,10 +61,13 @@ export function createPhotoWorker(fetcher = fetch) {
     }
     const refresh = /\bno-(?:cache|store)\b|\bmax-age\s*=\s*0\b/i.test(request.headers.get('Cache-Control') || '');
     // Read the homepage on every visit so saving the intro never waits on the photo cache.
-    const {photos,intro} = url.searchParams.get('preview') === '1'
-      ? {photos:{}} : await publishedWebsite({photos:snapshot.photos},refresh || path==='/');
+    const preview = url.searchParams.get('preview') === '1';
+    const [{photos,intro},collection] = await Promise.all([
+     preview ? {photos:{}} : publishedWebsite({photos:snapshot.photos},refresh || path==='/'),
+     path==='/' && !preview ? readHomeCollection({fetcher,timeout:1800}).catch(()=>null) : null,
+    ]);
     const share = await shareFor(sharePhotoSlots[path],photos,snapshot.shares);
-    return new Response(renderPhotoPage(html,path,photos,share,intro),{headers:resultHeaders});
+    return new Response(renderPhotoPage(html,path,photos,share,intro,collection),{headers:resultHeaders});
    } catch {
     return new Response(html,{headers:resultHeaders});
    }

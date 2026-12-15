@@ -1,9 +1,7 @@
 import { flavorVideoUrl } from '../flavor-video.js';
-import { config } from '../admin/config.js';
+import { homeMedia, photoOf } from './home-content.js';
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
-const productImages = config.supabaseUrl + '/storage/v1/object/public/product-images/';
-const photoOf = flavor => flavor.image?.startsWith(productImages) || flavor.image?.startsWith('assets/') ? flavor.image : '';
 
 function flavorLink(flavor) {
   const link = document.createElement('a');
@@ -37,7 +35,7 @@ export function mountHomeLineup(lineup) {
     document.querySelector('#collection-title').textContent = 'Explore our flavors';
     document.querySelector('.home-flavors .eyebrow').hidden = true;
   }
-  const media = lineup.filter(f => photoOf(f) || flavorVideoUrl(f.texture_video_path));
+  const media = homeMedia(lineup);
   if (media.length) mountFilm(document.querySelector('.home-film'), media);
 }
 
@@ -49,7 +47,7 @@ function mountFilm(host, lineup) {
   let autoplay = !motion.matches && !navigator.connection?.saveData;
   let visible = false, waiting = false, manual = false;
   let timer = 0, last = 0, elapsed = 0, mix = 0;
-  let current = make(0), next = null;
+  let current = make(0, true), next = null;
   current.layer.style.opacity = '1';
 
   function identify(item) {
@@ -74,25 +72,36 @@ function mountFilm(host, lineup) {
       label();
     }
   }
-  function make(index) {
+  function make(index, opening = false) {
     const layer = document.createElement('div');
     const video = document.createElement('video');
-    const poster = new Image();
     const flavor = lineup[index];
     const item = { index, layer, video, url: flavorVideoUrl(flavor.texture_video_path), stalled: 0, position: 0 };
     layer.className = 'home-film-layer';
-    if (photoOf(flavor)) {
+    const src = photoOf(flavor);
+    if (src) {
+      // Move the already loading photo into the film without resetting its src.
+      const poster = (opening && host.querySelector('[data-home-poster]')) || new Image();
       poster.alt = '';
-      poster.onload = () => {
+      poster.classList.remove('hero-image');
+      item.waitForPhoto = opening;
+      function ready() {
+        poster.onload = poster.onerror = null;
+        if (item.disposed) return;
+        if (!poster.naturalWidth) {
+          item.posterFailed = true;
+          item.waitForPhoto = false;
+          poster.remove();
+          return;
+        }
         item.loaded = true;
         if (item === current && !mix) identify(item);
-      };
-      poster.onerror = () => {
-        item.posterFailed = true;
-        poster.remove();
-      };
-      poster.src = photoOf(flavor);
+        if (opening) requestAnimationFrame(() => { item.waitForPhoto = false; });
+      }
+      poster.onload = poster.onerror = ready;
+      if (!poster.hasAttribute('src')) poster.src = src;
       layer.append(poster);
+      if (poster.complete) queueMicrotask(ready);
     }
     video.muted = video.defaultMuted = video.loop = video.playsInline = true;
     video.defaultPlaybackRate = rate;
@@ -131,6 +140,8 @@ function mountFilm(host, lineup) {
   function play(item) {
     if (!item.url || !visible || !autoplay || !item.video.paused || item.pending) return;
     load(item);
+    // Buffer in parallel but keep the opening photo visible before the first frame.
+    if (item.waitForPhoto) return;
     item.video.playbackRate = rate;
     item.pending = true;
     item.video.play().catch(error => {
@@ -162,6 +173,11 @@ function mountFilm(host, lineup) {
   }
   function watch(item, delta) {
     if (!item.url) return;
+    if (item.waitForPhoto) {
+      item.posterWait = (item.posterWait || 0) + delta;
+      if (item.posterWait > 5500) item.waitForPhoto = false;
+      return;
+    }
     const position = item.video.currentTime;
     item.stalled = position === item.position ? item.stalled + delta : 0;
     item.position = position;

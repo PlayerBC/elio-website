@@ -108,7 +108,7 @@ try{
    assert.equal(await hero.isVisible(),false);
    assert.deepEqual(bundled,[]);
   }finally{release();control.readGate=null;}
-  await refresh.waitForFunction(path=>document.querySelector('img[data-website-photo=home_hero]').currentSrc.endsWith(path),photos.home_hero.path);
+  await refresh.waitForFunction(path=>document.querySelector('img[data-website-photo=home_hero]')?.currentSrc.endsWith(path),photos.home_hero.path);
   assert.equal(await hero.getAttribute('alt'),photos.home_hero.alt);
   assert.equal(await hero.isVisible(),true);
   assert.deepEqual(bundled,[]);
@@ -136,11 +136,11 @@ try{
  }
  await refresh.goto(origin+'/index.html');
  control.failRead=true;await refresh.reload();
- await refresh.waitForFunction(path=>document.querySelector('img[data-website-photo=home_hero]').currentSrc.endsWith(path),photos.home_hero.path);
+ await refresh.waitForFunction(path=>document.querySelector('img[data-website-photo=home_hero]')?.currentSrc.endsWith(path),photos.home_hero.path);
  assert.deepEqual(bundled,[]);await refreshCtx.close();
  const cold=await context(320),offline=await cold.newPage();
  await offline.goto(origin+'/index.html');
- await offline.waitForFunction(()=>document.querySelector('img[data-website-photo=home_hero]').currentSrc.endsWith('/assets/home-editorial-hero.webp'));
+ await offline.waitForFunction(()=>document.querySelector('img[data-website-photo=home_hero]')?.currentSrc.endsWith('/assets/home-editorial-hero.webp'));
  await cold.close();control.failRead=false;
  checks.push('Delayed home, shop, story and flavor visits never request bundled originals before the published photo. An outage uses the last verified photo, or the original on a first visit.');
  for(const width of [1440,390,320]){
